@@ -107,25 +107,25 @@ Google's **AI Writing Tools** allow you to proofread, rephrase, and adjust the t
 
 ## Local LLM for Writing Tools (experimental)
 
-Proofread, Rephrase and tone rewriting can be sent to a model running on the phone instead of Google. The Gboard Writing Tools UI stays the same; only the backend is replaced.
+Proofread, Rephrase and tone rewriting can run **directly inside Gboard** on a GGUF model loaded by the bundled llama.cpp native engine. No separate app, no HTTP server, no internet connection is needed after the model is on the phone.
 
 ### Requirements
-- A model app on the phone that exposes an OpenAI-compatible HTTP server on `127.0.0.1` with `/v1/models` and `/v1/chat/completions` (for example, PocketPal's Local API server). Keep the server running and the model loaded.
-- The patched PixelBoard APK built from this fork (the feature is compiled into the extension and enabled by the new patch).
+- The patched PixelBoard APK built from this fork (arm64-v8a).
+- A GGUF model file (for example `LFM2.5-350M-Q4_K_M.gguf`, ~229 MB). You can download the default model from the settings screen, or select any GGUF file already on the phone.
 
 ### Setup
 1. Open **★ Advanced settings > AI Writing Tools** in PixelBoard settings.
 2. In the **Local LLM** section, turn on **Use local LLM**.
-3. Set **Server URL** to the address shown by your model app (for example `http://127.0.0.1:8080` or `http://127.0.0.1:11434`), then tap **Test connection**.
-4. Leave **Model** empty to use the first model reported by `/v1/models`, or enter the exact model id. An **API key** is optional.
+3. Tap **Download LFM2.5 350M (~229 MB)** once, or tap **Model file (.gguf)** and choose a GGUF file from the phone. The file is copied into PixelBoard's private storage.
+4. Tap **Test local model** to load it in Gboard. This can take a few seconds; the first writing-tools request also loads it.
 5. Type in any app, open Writing Tools, and choose Proofread or a tone (Professional, Casual, Concise, Emotive, ...).
 
 ### Notes
 - When **Use local LLM** is off, requests use the stock Google path.
 - Keep **AI Processing Backend** set to `GBOARD_SERVER` (the default); the local bridge replaces Gboard's server GenAI client. On-device AICore/Astrea backends bypass it.
-- The server must accept plain HTTP on localhost; the patch enables cleartext traffic for the patched app. Do not expose the server to untrusted networks; set an API key if your server supports it.
+- Inference runs on the phone CPU (llama.cpp, NEON, arm64-v8a). A 350M Q4 model is a good starting point; larger models use more RAM and are slower.
 - Only Proofread and Rephrase/tone requests are rerouted. Gboard's generic prompt-template call is left on the stock path.
-- Android may stop background apps; if requests fail, make sure the model app is still running and exempt it from battery optimization.
+- The bundled native engine is llama.cpp (MIT). The default model is LFM2.5-350M (LFM Open License v1.0); check its license before redistribution.
 
 ---
 

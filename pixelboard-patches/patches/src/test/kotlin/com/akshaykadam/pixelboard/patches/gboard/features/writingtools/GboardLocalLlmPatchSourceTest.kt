@@ -22,10 +22,12 @@ class GboardLocalLlmPatchSourceTest {
         assertTrue(source.contains(RuntimeCallId.LOCAL_LLM_RUNTIME_IS_ENABLED.name))
         assertTrue(source.contains("isProofreadRequest"))
         assertTrue(source.contains("isStylizeRequest"))
-        assertTrue(source.contains("methods.any { it.isGenericRequest() }"))
+        assertTrue(source.contains("methods.any { it.isGenericRequest() && it.implementation != null }"))
         assertFalse(source.contains("generic.prependLocalHook"))
         assertFalse(source.contains("GENERATE_HELPER"))
-        assertTrue(source.contains("setManifestAndroidAttribute(\"usesCleartextTraffic\", \"true\")"))
+        assertTrue(source.contains("setAndroidAttribute(\"usesCleartextTraffic\", \"true\")"))
+        assertTrue(source.contains("setAndroidAttribute(\"extractNativeLibs\", \"true\")"))
+        assertTrue(source.contains("libllama_jni.so"))
     }
 
     private fun repositoryRoot(): Path {

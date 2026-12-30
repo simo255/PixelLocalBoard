@@ -52,7 +52,7 @@ public final class GboardAiWritingToolsSettingsFeatureTest {
         Assert.assertEquals(2, screen.getSections().size());
         Assert.assertEquals("Behavior", screen.getSections().get(0).getTitle());
         Assert.assertEquals("Local LLM", screen.getSections().get(1).getTitle());
-        Assert.assertEquals(7, screen.getRows().size());
+        Assert.assertEquals(6, screen.getRows().size());
         Assert.assertEquals(
                 "Show AI writing tools in the suggestion strip for instant proofreading, "
                         + "text rewriting, and smart suggestions.",
@@ -70,10 +70,10 @@ public final class GboardAiWritingToolsSettingsFeatureTest {
         Assert.assertNotNull(localLlmRow);
         Assert.assertFalse(localLlmRow.isChecked());
         Assert.assertTrue(localLlmRow.isEnabled());
-        Assert.assertNotNull(findCommandRow(screen.getRows(), "Server URL"));
-        Assert.assertNotNull(findCommandRow(screen.getRows(), "Model"));
-        Assert.assertNotNull(findCommandRow(screen.getRows(), "API key (optional)"));
-        Assert.assertNotNull(findCommandRow(screen.getRows(), "Test connection"));
+        Assert.assertNotNull(findCommandRow(screen.getRows(), "Model file (.gguf)"));
+        Assert.assertNotNull(findCommandRow(screen.getRows(),
+                "Download LFM2.5 350M (~229 MB)"));
+        Assert.assertNotNull(findCommandRow(screen.getRows(), "Test local model"));
     }
 
     @Test
@@ -92,64 +92,23 @@ public final class GboardAiWritingToolsSettingsFeatureTest {
         Assert.assertTrue(findToggleRow(
                 feature.buildScreen(host).getRows(), "Use local LLM").isChecked());
 
-        GboardPatchesSettingsContract.CommandRow endpointRow =
-                findCommandRow(screen.getRows(), "Server URL");
-        Assert.assertEquals("Auto-detect local server (tap to set URL)", endpointRow.getSummary());
-        endpointRow.getAction().run();
-        Assert.assertEquals("Local server URL", host.textInputTitle);
-        Assert.assertEquals("http://127.0.0.1:8080/v1/chat/completions", host.textInputHint);
-        Assert.assertEquals("", host.textInputInitialValue);
-        host.textInputConsumer.accept(" 127.0.0.1:11434 ");
-        Assert.assertEquals("127.0.0.1:11434", GboardLocalLlmRuntime.readEndpoint(preferences));
-        Assert.assertEquals("127.0.0.1:11434", findCommandRow(
-                feature.buildScreen(host).getRows(), "Server URL").getSummary());
-
-        GboardPatchesSettingsContract.CommandRow modelRow =
-                findCommandRow(screen.getRows(), "Model");
-        Assert.assertEquals("Auto-detect from server (tap to set model)", modelRow.getSummary());
-        modelRow.getAction().run();
-        Assert.assertEquals("Model name", host.textInputTitle);
-        Assert.assertEquals("", host.textInputInitialValue);
-        host.textInputConsumer.accept("lfm2-350m");
-        Assert.assertEquals("lfm2-350m", GboardLocalLlmRuntime.readModel(preferences));
-        Assert.assertEquals("lfm2-350m", findCommandRow(
-                feature.buildScreen(host).getRows(), "Model").getSummary());
-
-        GboardPatchesSettingsContract.CommandRow apiKeyRow =
-                findCommandRow(screen.getRows(), "API key (optional)");
-        Assert.assertEquals("Not set (tap to set)", apiKeyRow.getSummary());
-        apiKeyRow.getAction().run();
-        Assert.assertEquals("API key", host.textInputTitle);
-        host.textInputConsumer.accept("secret-key");
-        Assert.assertEquals("secret-key", GboardLocalLlmRuntime.readApiKey(preferences));
-        Assert.assertEquals("•••••••• (tap to change)", findCommandRow(
-                feature.buildScreen(host).getRows(), "API key (optional)").getSummary());
+        GboardPatchesSettingsContract.CommandRow modelFileRow =
+                findCommandRow(screen.getRows(), "Model file (.gguf)");
+        Assert.assertNotNull(modelFileRow);
+        Assert.assertEquals("No model selected (tap to choose)", modelFileRow.getSummary());
+        modelFileRow.getAction().run();
+        Assert.assertNotNull(host.modelConsumer);
+        host.modelConsumer.accept("lfm2.gguf", "/data/model/lfm2.gguf");
+        Assert.assertEquals("/data/model/lfm2.gguf",
+                GboardLocalLlmRuntime.readModelPath(preferences));
+        Assert.assertEquals("lfm2.gguf (tap to change)", findCommandRow(
+                feature.buildScreen(host).getRows(), "Model file (.gguf)").getSummary());
+        Assert.assertTrue(host.refreshCount > 0);
 
         GboardPatchesSettingsContract.CommandRow testRow =
-                findCommandRow(screen.getRows(), "Test connection");
+                findCommandRow(screen.getRows(), "Test local model");
         Assert.assertNotNull(testRow);
         Assert.assertTrue(testRow.isEnabled());
-    }
-
-    @Test
-    public void invalidLocalServerUrlIsRejectedWithoutChangingTheSavedValue() {
-        InMemorySharedPreferences preferences = new InMemorySharedPreferences();
-        GboardAiWritingToolsSettings.ensureDefaults(preferences);
-        GboardLocalLlmRuntime.setEndpoint(hostContext(preferences), "127.0.0.1:11434");
-        CapturingHost host = new CapturingHost(preferences);
-        GboardAiWritingToolsSettingsFeature feature = new GboardAiWritingToolsSettingsFeature(null);
-
-        GboardPatchesSettingsContract.CommandRow endpointRow = findCommandRow(
-                feature.buildScreen(host).getRows(), "Server URL");
-        endpointRow.getAction().run();
-        Assert.assertEquals("127.0.0.1:11434", host.textInputInitialValue);
-        try {
-            host.textInputConsumer.accept("http://");
-            Assert.fail("Expected invalid URL to be rejected");
-        } catch (IllegalArgumentException expected) {
-            Assert.assertEquals("Enter a valid http(s) URL", expected.getMessage());
-        }
-        Assert.assertEquals("127.0.0.1:11434", GboardLocalLlmRuntime.readEndpoint(preferences));
     }
 
     @Test
@@ -286,6 +245,7 @@ public final class GboardAiWritingToolsSettingsFeatureTest {
         private String textInputHint;
         private String textInputInitialValue;
         private GboardPatchesSettingsContract.TextValueConsumer textInputConsumer;
+        private GboardPatchesSettingsContract.ModelDocumentConsumer modelConsumer;
         private int refreshCount;
 
         private CapturingHost(SharedPreferences preferences) {
@@ -357,6 +317,12 @@ public final class GboardAiWritingToolsSettingsFeatureTest {
         @Override
         public void openTextDocument(String[] mimeTypes,
                 GboardPatchesSettingsContract.StringValueConsumer valueConsumer) {
+        }
+
+        @Override
+        public void openModelDocument(String[] mimeTypes,
+                GboardPatchesSettingsContract.ModelDocumentConsumer documentConsumer) {
+            modelConsumer = documentConsumer;
         }
     }
 

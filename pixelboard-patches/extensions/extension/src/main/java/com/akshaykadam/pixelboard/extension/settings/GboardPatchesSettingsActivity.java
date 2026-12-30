@@ -148,6 +148,7 @@ public final class GboardPatchesSettingsActivity extends Activity
     private static final int REQUEST_RUNTIME_PERMISSION = 0x4747;
     private static final int REQUEST_CREATE_BINARY_DOCUMENT = 0x4748;
     private static final int REQUEST_OPEN_BINARY_DOCUMENT = 0x4749;
+    private static final int REQUEST_OPEN_MODEL_DOCUMENT = 0x474A;
     private static final int TOOLBAR_HEIGHT_DP = 56;
     private static final int NO_SCROLL_POSITION_REQUESTED = -1;
     private static final String TOOLBAR_TITLE_PATCHES = "Patches";
@@ -217,6 +218,7 @@ public final class GboardPatchesSettingsActivity extends Activity
     private GboardPatchesSettingsContract.StringValueConsumer pendingTextDocumentReader;
     private PendingBinaryDocumentWrite pendingBinaryDocumentWrite;
     private GboardPatchesSettingsContract.BinaryDocumentConsumer pendingBinaryDocumentReader;
+    private GboardPatchesSettingsContract.ModelDocumentConsumer pendingModelDocumentReader;
     private GboardPatchesSettingsContract.StringValueConsumer pendingDocumentTreeConsumer;
     private GboardPatchesSettingsContract.Feature lifecycleVisibleFeature;
     private boolean featureLifecycleEnabled;
@@ -1011,6 +1013,27 @@ public final class GboardPatchesSettingsActivity extends Activity
     }
 
     @Override
+    public void openModelDocument(String[] mimeTypes,
+            GboardPatchesSettingsContract.ModelDocumentConsumer documentConsumer) {
+        if (documentConsumer == null) {
+            return;
+        }
+        pendingModelDocumentReader = documentConsumer;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
+                .setType("*/*");
+        try {
+            startActivityForResult(intent, REQUEST_OPEN_MODEL_DOCUMENT);
+        } catch (Throwable throwable) {
+            pendingModelDocumentReader = null;
+            Log.w(TAG, "Failed to launch model document picker", throwable);
+            Toast.makeText(this, DOCUMENT_PICKER_FAILED, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
     public void requestTargetRestart() {
         requestGboardRestart();
     }
@@ -1160,6 +1183,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         }
         if (requestCode == REQUEST_OPEN_BINARY_DOCUMENT) {
             handleOpenBinaryDocumentResult(resultCode, data);
+            return;
+        }
+        if (requestCode == REQUEST_OPEN_MODEL_DOCUMENT) {
+            handleOpenModelDocumentResult(resultCode, data);
         }
     }
 
@@ -1485,6 +1512,84 @@ public final class GboardPatchesSettingsActivity extends Activity
             Log.w(TAG, "Failed to read selected binary document", throwable);
             Toast.makeText(this, DOCUMENT_READ_FAILED, Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private void handleOpenModelDocumentResult(int resultCode, Intent data) {
+        final GboardPatchesSettingsContract.ModelDocumentConsumer reader =
+                pendingModelDocumentReader;
+        pendingModelDocumentReader = null;
+        final Uri uri = selectedDocumentUri(data);
+        if (resultCode != RESULT_OK || uri == null || reader == null) {
+            return;
+        }
+        final String displayName = queryDisplayName(uri);
+        final String targetName = sanitizeModelFileName(displayName);
+        try {
+            backgroundStateExecutor.execute(() -> {
+            try {
+                File dir = new File(getFilesDir(), "local_llm");
+                if (!dir.isDirectory() && !dir.mkdirs()) {
+                    throw new java.io.IOException("Cannot create model directory: " + dir);
+                }
+                File target = new File(dir, targetName);
+                File part = new File(dir, targetName + ".part");
+                try (InputStream input = getContentResolver().openInputStream(uri)) {
+                    if (input == null) {
+                        throw new java.io.IOException("Content resolver returned null input stream");
+                    }
+                    try (FileOutputStream output = new FileOutputStream(part)) {
+                        byte[] buffer = new byte[65536];
+                        int read;
+                        while ((read = input.read(buffer)) != -1) {
+                            output.write(buffer, 0, read);
+                        }
+                        output.getFD().sync();
+                    }
+                }
+                if (target.exists() && !target.delete()) {
+                    throw new java.io.IOException("Cannot replace model: " + target);
+                }
+                if (!part.renameTo(target)) {
+                    throw new java.io.IOException("Cannot finalize model: " + target);
+                }
+                final String path = target.getAbsolutePath();
+                final String name = target.getName();
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        reader.accept(name, path);
+                    }
+                });
+            } catch (Throwable throwable) {
+                Log.w(TAG, "Failed to import local LLM model", throwable);
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        Toast.makeText(this, "Could not import model", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }
+        });
+        } catch (RejectedExecutionException exception) {
+            Log.w(TAG, "Model import rejected because the settings activity is closing",
+                    exception);
+        }
+    }
+
+    private static String sanitizeModelFileName(String displayName) {
+        String value = displayName == null ? "" : displayName.trim();
+        if (value.isEmpty()) {
+            return "model.gguf";
+        }
+        value = value.replaceAll("[^A-Za-z0-9._-]", "_");
+        if (!value.toLowerCase(Locale.US).endsWith(".gguf")) {
+            value = value + ".gguf";
+        }
+        if (value.length() > 80) {
+            value = value.substring(0, 80);
+            if (!value.toLowerCase(Locale.US).endsWith(".gguf")) {
+                value = value + ".gguf";
+            }
+        }
+        return value;
     }
 
     private static Uri selectedDocumentUri(Intent data) {
@@ -5469,4 +5574,3 @@ public final class GboardPatchesSettingsActivity extends Activity
         }
     }
 }
-

@@ -13,6 +13,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
+import java.io.File;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.util.ArrayList;
@@ -64,6 +65,15 @@ public final class GboardAiWritingToolsSettingsFeature
     private final String localLlmTestSummary;
     private final String localLlmTestTesting;
     private final String localLlmInvalidUrl;
+    private final String localLlmModelFileTitle;
+    private final String localLlmModelFileNone;
+    private final String localLlmModelFileSelected;
+    private final String localLlmDownloadTitle;
+    private final String localLlmDownloadSummary;
+    private final String localLlmDownloading;
+    private final String localLlmDownloaded;
+    private final String localLlmDownloadFailed;
+    private final String localLlmModelSelected;
 
     public GboardAiWritingToolsSettingsFeature(Context context) {
         headerBadge = GboardSettingsText.get(context, R.string.gboard_patches_header_badge);
@@ -127,6 +137,24 @@ public final class GboardAiWritingToolsSettingsFeature
                 R.string.gboard_patches_local_llm_test_testing);
         localLlmInvalidUrl = GboardSettingsText.get(context,
                 R.string.gboard_patches_local_llm_invalid_url);
+        localLlmModelFileTitle = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_model_file_title);
+        localLlmModelFileNone = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_model_file_summary_none);
+        localLlmModelFileSelected = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_model_file_summary_selected);
+        localLlmDownloadTitle = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_download_title);
+        localLlmDownloadSummary = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_download_summary);
+        localLlmDownloading = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_downloading);
+        localLlmDownloaded = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_downloaded);
+        localLlmDownloadFailed = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_download_failed);
+        localLlmModelSelected = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_model_selected);
     }
 
     @Override
@@ -219,47 +247,33 @@ public final class GboardAiWritingToolsSettingsFeature
                 localEnabled,
                 value -> GboardLocalLlmRuntime.setEnabled(context, value)));
 
-        final String endpoint = GboardLocalLlmRuntime.readEndpoint(preferences);
+        final String modelPath = GboardLocalLlmRuntime.readModelPath(preferences);
+        final String modelSummary = modelPath.isEmpty()
+                ? localLlmModelFileNone
+                : GboardSettingsText.format(context,
+                        R.string.gboard_patches_local_llm_model_file_summary_selected,
+                        new File(modelPath).getName());
         rows.add(new GboardPatchesSettingsContract.CommandRow(
-                localLlmEndpointTitle,
-                endpoint.isEmpty() ? localLlmEndpointAutoSummary : endpoint,
+                localLlmModelFileTitle,
+                modelSummary,
                 enabled,
-                () -> GboardPatchesSettingsContract.showTextInputDialog(
+                () -> GboardPatchesSettingsContract.openModelDocument(
                         host,
-                        localLlmEndpointDialogTitle,
-                        localLlmEndpointHint,
-                        endpoint,
-                        value -> {
-                            String trimmed = value == null ? "" : value.trim();
-                            if (!trimmed.isEmpty()) {
-                                validateEndpoint(trimmed);
-                            }
-                            GboardLocalLlmRuntime.setEndpoint(context, trimmed);
+                        new String[]{"*/*"},
+                        (displayName, localPath) -> {
+                            GboardLocalLlmRuntime.setModelPath(context, localPath);
+                            GboardPatchesSettingsContract.showMessage(host,
+                                    GboardSettingsText.format(context,
+                                            R.string.gboard_patches_local_llm_model_selected,
+                                            displayName));
+                            GboardPatchesSettingsContract.refresh(host);
                         })));
 
-        final String model = GboardLocalLlmRuntime.readModel(preferences);
         rows.add(new GboardPatchesSettingsContract.CommandRow(
-                localLlmModelTitle,
-                model.isEmpty() ? localLlmModelAutoSummary : model,
+                localLlmDownloadTitle,
+                localLlmDownloadSummary,
                 enabled,
-                () -> GboardPatchesSettingsContract.showTextInputDialog(
-                        host,
-                        localLlmModelDialogTitle,
-                        localLlmModelHint,
-                        model,
-                        value -> GboardLocalLlmRuntime.setModel(context, value))));
-
-        final String apiKey = GboardLocalLlmRuntime.readApiKey(preferences);
-        rows.add(new GboardPatchesSettingsContract.CommandRow(
-                localLlmApiKeyTitle,
-                apiKey.isEmpty() ? localLlmApiKeyUnsetSummary : localLlmApiKeySetSummary,
-                enabled,
-                () -> GboardPatchesSettingsContract.showTextInputDialog(
-                        host,
-                        localLlmApiKeyDialogTitle,
-                        localLlmApiKeyHint,
-                        apiKey,
-                        value -> GboardLocalLlmRuntime.setApiKey(context, value))));
+                () -> runModelDownload(host)));
 
         rows.add(new GboardPatchesSettingsContract.CommandRow(
                 localLlmTestTitle,
@@ -269,16 +283,34 @@ public final class GboardAiWritingToolsSettingsFeature
         return rows;
     }
 
-    private void validateEndpoint(String rawEndpoint) {
-        String normalized = GboardLocalLlmRuntime.normalizeChatUrl(rawEndpoint);
-        try {
-            URL url = new URL(normalized);
-            if (url.getHost() == null || url.getHost().isEmpty()) {
-                throw new IllegalArgumentException(localLlmInvalidUrl);
-            }
-        } catch (MalformedURLException exception) {
-            throw new IllegalArgumentException(localLlmInvalidUrl);
+    private void runModelDownload(GboardPatchesSettingsContract.FeatureHost host) {
+        final Context context = host.getContext();
+        final Handler mainHandler = new Handler(Looper.getMainLooper());
+        GboardPatchesSettingsContract.showMessage(host, localLlmDownloading);
+        if (GboardLocalLlmRuntime.isModelDownloadRunning()) {
+            return;
         }
+        Thread thread = new Thread(() -> {
+            try {
+                String path = GboardLocalLlmRuntime.downloadDefaultModel(context);
+                GboardLocalLlmRuntime.setModelPath(context, path);
+                final String name = new File(path).getName();
+                mainHandler.post(() -> {
+                    GboardPatchesSettingsContract.showMessage(host,
+                            GboardSettingsText.format(context,
+                                    R.string.gboard_patches_local_llm_downloaded, name));
+                    GboardPatchesSettingsContract.refresh(host);
+                });
+            } catch (Throwable throwable) {
+                final String detail = throwable.getMessage() == null
+                        ? throwable.getClass().getSimpleName() : throwable.getMessage();
+                mainHandler.post(() -> GboardPatchesSettingsContract.showMessage(host,
+                        GboardSettingsText.format(context,
+                                R.string.gboard_patches_local_llm_download_failed, detail)));
+            }
+        }, "PixelBoardLocalLlmDownload");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     private void runConnectionTest(GboardPatchesSettingsContract.FeatureHost host) {

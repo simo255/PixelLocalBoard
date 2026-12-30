@@ -656,8 +656,8 @@
         <translation locale="fr">Utiliser un LLM local</translation>
     </string>
     <string name="gboard_patches_local_llm_enabled_summary">
-        <translation locale="en">Send Proofread, Rephrase and tone requests to a local OpenAI-compatible server on this device instead of Google.</translation>
-        <translation locale="fr">Envoyer les demandes de relecture, reformulation et ton à un serveur local compatible OpenAI sur cet appareil au lieu de Google.</translation>
+        <translation locale="en">Run Proofread, Rephrase and tone requests directly on this device with the bundled llama.cpp engine instead of Google. No server or internet connection is needed.</translation>
+        <translation locale="fr">Exécuter les demandes de relecture, reformulation et ton directement sur cet appareil avec le moteur llama.cpp intégré, au lieu de Google. Aucun serveur ni connexion Internet n\'est nécessaire.</translation>
     </string>
     <string name="gboard_patches_local_llm_endpoint_title">
         <translation locale="en">Server URL</translation>
@@ -711,12 +711,12 @@
         <translation locale="fr">Laissez vide pour les serveurs sans authentification</translation>
     </string>
     <string name="gboard_patches_local_llm_test_title">
-        <translation locale="en">Test connection</translation>
-        <translation locale="fr">Tester la connexion</translation>
+        <translation locale="en">Test local model</translation>
+        <translation locale="fr">Tester le modèle local</translation>
     </string>
     <string name="gboard_patches_local_llm_test_summary">
-        <translation locale="en">Check that the local server answers (runs in the background).</translation>
-        <translation locale="fr">Vérifier que le serveur local répond (exécuté en arrière-plan).</translation>
+        <translation locale="en">Load the selected GGUF model in Gboard (can take a few seconds).</translation>
+        <translation locale="fr">Charger le modèle GGUF sélectionné dans Gboard (peut prendre quelques secondes).</translation>
     </string>
     <string name="gboard_patches_local_llm_test_testing">
         <translation locale="en">Testing local LLM server…</translation>
@@ -725,6 +725,42 @@
     <string name="gboard_patches_local_llm_invalid_url">
         <translation locale="en">Enter a valid http(s) URL</translation>
         <translation locale="fr">Saisissez une URL http(s) valide</translation>
+    </string>
+    <string name="gboard_patches_local_llm_model_file_title">
+        <translation locale="en">Model file (.gguf)</translation>
+        <translation locale="fr">Fichier modèle (.gguf)</translation>
+    </string>
+    <string name="gboard_patches_local_llm_model_file_summary_none">
+        <translation locale="en">No model selected (tap to choose)</translation>
+        <translation locale="fr">Aucun modèle sélectionné (touchez pour choisir)</translation>
+    </string>
+    <string name="gboard_patches_local_llm_model_file_summary_selected">
+        <translation locale="en">%1$s (tap to change)</translation>
+        <translation locale="fr">%1$s (touchez pour changer)</translation>
+    </string>
+    <string name="gboard_patches_local_llm_download_title">
+        <translation locale="en">Download LFM2.5 350M (~229 MB)</translation>
+        <translation locale="fr">Télécharger LFM2.5 350M (~229 Mo)</translation>
+    </string>
+    <string name="gboard_patches_local_llm_download_summary">
+        <translation locale="en">One-time download; runs fully on-device after that.</translation>
+        <translation locale="fr">Téléchargement unique ; fonctionne ensuite entièrement sur l\'appareil.</translation>
+    </string>
+    <string name="gboard_patches_local_llm_downloading">
+        <translation locale="en">Downloading model…</translation>
+        <translation locale="fr">Téléchargement du modèle…</translation>
+    </string>
+    <string name="gboard_patches_local_llm_downloaded">
+        <translation locale="en">Model downloaded: %1$s</translation>
+        <translation locale="fr">Modèle téléchargé : %1$s</translation>
+    </string>
+    <string name="gboard_patches_local_llm_download_failed">
+        <translation locale="en">Download failed: %1$s</translation>
+        <translation locale="fr">Échec du téléchargement : %1$s</translation>
+    </string>
+    <string name="gboard_patches_local_llm_model_selected">
+        <translation locale="en">Model selected: %1$s</translation>
+        <translation locale="fr">Modèle sélectionné : %1$s</translation>
     </string>
     <string name="gboard_patches_advanced_voice_title">
         <translation locale="en">Advanced Voice Typing</translation>

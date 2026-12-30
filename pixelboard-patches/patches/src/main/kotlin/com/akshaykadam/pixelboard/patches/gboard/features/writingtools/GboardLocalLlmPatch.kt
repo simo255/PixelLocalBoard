@@ -10,11 +10,21 @@ import com.akshaykadam.pixelboard.patches.gboard.shared.runtimeabi.RuntimeCallId
 import com.akshaykadam.pixelboard.patches.gboard.shared.setManifestAndroidAttribute
 import com.akshaykadam.pixelboard.patches.shared.Constants.COMPATIBILITY_GBOARD
 import com.akshaykadam.pixelboard.patches.gboard.shared.isMethodReference
+import com.akshaykadam.pixelboard.patches.gboard.shared.setAndroidAttribute
 import com.akshaykadam.pixelboard.patches.shared.ExternalLabel
 import com.akshaykadam.pixelboard.patches.shared.MutableMethod
 import com.akshaykadam.pixelboard.patches.shared.addInstructionsWithLabels
 import com.akshaykadam.pixelboard.patches.shared.bytecodePatch
 import com.akshaykadam.pixelboard.patches.shared.resourcePatch
+
+private val LOCAL_LLM_NATIVE_LIBS = listOf(
+    "libc++_shared.so",
+    "libggml-base.so",
+    "libggml-cpu.so",
+    "libggml.so",
+    "libllama.so",
+    "libllama_jni.so",
+)
 
 /**
  * Routes Gboard's stock GenAI gRPC client (Proofread and Rephrase/tone
@@ -24,7 +34,7 @@ import com.akshaykadam.pixelboard.patches.shared.resourcePatch
  * it returns a String prompt template, not a generation result.
  */
 internal val gboardLocalLlmBytecodePatch = bytecodePatch(
-    description = "Route AI Writing Tools requests to a local OpenAI-compatible LLM server.",
+    description = "Route AI Writing Tools Proofread/Rephrase requests to an in-process llama.cpp GGUF model.",
 ) {
     compatibleWith(COMPATIBILITY_GBOARD)
     dependsOn(gboardPatchesExtensionCarrierPatch)
@@ -32,14 +42,26 @@ internal val gboardLocalLlmBytecodePatch = bytecodePatch(
     execute {
         val targetClass = mutableClassDefByOrNull { classDef ->
             val methods = classDef.methods
-            methods.any { it.isProofreadRequest() } &&
-                methods.any { it.isStylizeRequest() } &&
-                methods.any { it.isGenericRequest() }
-        } ?: return@execute
+            methods.any { it.isProofreadRequest() && it.implementation != null } &&
+                methods.any { it.isStylizeRequest() && it.implementation != null } &&
+                methods.any { it.isGenericRequest() && it.implementation != null } &&
+                classDef.fields.any { it.name == "b" && it.type == "Lqhz;" } &&
+                methods.any { method ->
+                    method.name == "k" && method.returnType == "Lwyz;" &&
+                        method.parameterTypes.size == 4 && method.implementation != null
+                }
+        }
+        if (targetClass == null) {
+            return@execute
+        }
 
-        val proofread = targetClass.methods.firstOrNull { it.isProofreadRequest() }
+        val proofread = targetClass.methods.firstOrNull {
+            it.isProofreadRequest() && it.implementation != null
+        }
             ?: return@execute
-        val stylize = targetClass.methods.firstOrNull { it.isStylizeRequest() }
+        val stylize = targetClass.methods.firstOrNull {
+            it.isStylizeRequest() && it.implementation != null
+        }
             ?: return@execute
         proofread.prependLocalHook(
             contextRegister = "p1",
@@ -109,21 +131,35 @@ private fun MutableMethod.prependLocalHook(
 }
 
 /**
- * Gboard's manifest sets usesCleartextTraffic=false. Local LLM servers expose
- * plain HTTP on localhost (127.0.0.1), so allow cleartext traffic for the
- * patched app. INTERNET permission is already present in Gboard, but ensure it
- * is kept for other base versions.
+ * Bundles the llama.cpp arm64 native libraries into the APK and configures the
+ * manifest so they are extracted at install time. Cleartext traffic stays
+ * enabled for the optional HTTP fallback. INTERNET permission is already
+ * present in Gboard, but ensure it is kept for other base versions.
  */
 internal val gboardLocalLlmManifestPatch = resourcePatch(
-    description = "Allow cleartext localhost HTTP for the local LLM Writing Tools bridge.",
+    description = "Bundle on-device llama.cpp native libraries for the local LLM Writing Tools bridge.",
 ) {
     compatibleWith(COMPATIBILITY_GBOARD)
+
+    execute {
+        val classLoader = object {}.javaClass.classLoader
+        for (name in LOCAL_LLM_NATIVE_LIBS) {
+            val target = get("lib/arm64-v8a/$name", false)
+            target.parentFile?.mkdirs()
+            val stream = classLoader.getResourceAsStream("pixel_local_llm/arm64-v8a/$name")
+                ?: error("Missing bundled native library: $name")
+            stream.use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+    }
 
     finalize {
         document("AndroidManifest.xml").use { document ->
             val manifest = document.documentElement
             val application = manifest.childElements("application").firstOrNull() ?: return@use
-            application.setManifestAndroidAttribute("usesCleartextTraffic", "true")
+            application.setAndroidAttribute("usesCleartextTraffic", "true")
+            application.setAndroidAttribute("extractNativeLibs", "true")
             ensureManifestUsesPermission(document, manifest, "android.permission.INTERNET")
         }
     }

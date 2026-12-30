@@ -117,6 +117,11 @@ public final class GboardPatchesSettingsContract {
             throw new UnsupportedOperationException("Binary document import is unavailable");
         }
 
+        default void openModelDocument(String[] mimeTypes,
+                ModelDocumentConsumer documentConsumer) {
+            throw new UnsupportedOperationException("Model document picker is unavailable");
+        }
+
         default void requestTargetRestart() {
             throw new UnsupportedOperationException("Target restart is unavailable");
         }
@@ -226,6 +231,11 @@ public final class GboardPatchesSettingsContract {
         submit(host, adapter -> adapter.openBinaryDocument(mimeTypes, documentConsumer));
     }
 
+    public static void openModelDocument(FeatureHost host, String[] mimeTypes,
+            ModelDocumentConsumer documentConsumer) {
+        submit(host, adapter -> adapter.openModelDocument(mimeTypes, documentConsumer));
+    }
+
     public static void requestTargetRestart(FeatureHost host) {
         submit(host, Host::requestTargetRestart);
     }
@@ -318,6 +328,10 @@ public final class GboardPatchesSettingsContract {
 
     public interface BinaryDocumentConsumer {
         void accept(BinaryDocument document);
+    }
+
+    public interface ModelDocumentConsumer {
+        void accept(String displayName, String localPath);
     }
 
     public static final class BinaryDocument {

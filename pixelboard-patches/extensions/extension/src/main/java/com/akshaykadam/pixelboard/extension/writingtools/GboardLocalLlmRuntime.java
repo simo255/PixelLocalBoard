@@ -5,10 +5,15 @@ import android.content.SharedPreferences;
 import android.util.Log;
 import android.view.inputmethod.EditorInfo;
 
+import dev.ffmpegkit.llama.LlamaJNI;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -29,14 +34,16 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Local LLM bridge for Gboard AI Writing Tools.
  *
  * <p>Intercepts the stock GenAI gRPC client ({@code osq}) and sends Proofread,
- * Rephrase and tone requests to an OpenAI-compatible HTTP server running on the
- * phone (PocketPal, Ollama, ChatterUI, llama.cpp server, ...) instead of Google.
+ * Rephrase and tone requests to a GGUF model loaded in-process through the
+ * bundled llama.cpp native library, instead of Google. An OpenAI-compatible
+ * HTTP endpoint is still supported as an optional fallback when configured.
  * The stock Gboard UI is kept untouched: the response is converted back into
  * Gboard's internal {@code wyz<ovx>} result list.</p>
  */
@@ -45,11 +52,23 @@ public final class GboardLocalLlmRuntime {
     private static final String LOG_PREFIX = "[pixel-local-llm] ";
 
     public static final String PREF_ENABLED = "pref_local_llm_enabled";
+    public static final String PREF_MODEL_PATH = "pref_local_llm_model_path";
     public static final String PREF_ENDPOINT = "pref_local_llm_endpoint";
     public static final String PREF_MODEL = "pref_local_llm_model";
     public static final String PREF_API_KEY = "pref_local_llm_api_key";
 
     public static final String DEFAULT_ENDPOINT = "http://127.0.0.1:8080/v1/chat/completions";
+    public static final String DEFAULT_MODEL_FILE_NAME = "LFM2.5-350M-Q4_K_M.gguf";
+    public static final String DEFAULT_MODEL_URL =
+            "https://huggingface.co/LiquidAI/LFM2.5-350M-GGUF/resolve/main/"
+                    + DEFAULT_MODEL_FILE_NAME + "?download=true";
+
+    private static final int DIRECT_CONTEXT_SIZE = 4096;
+    private static final int DIRECT_MAX_TOKENS = 768;
+    private static final Object ENGINE_LOCK = new Object();
+    private static final AtomicBoolean DOWNLOAD_RUNNING = new AtomicBoolean();
+    private static long engineHandle;
+    private static String enginePath;
 
     private static final int[] PROBE_PORTS = {
             8080, 11434, 8081, 8000, 1234, 1337, 5000, 3000, 8001, 11435, 8082, 12345
@@ -159,6 +178,18 @@ public final class GboardLocalLlmRuntime {
         }
     }
 
+    public static String readModelPath(SharedPreferences preferences) {
+        if (preferences == null) {
+            return "";
+        }
+        try {
+            String value = preferences.getString(PREF_MODEL_PATH, "");
+            return value == null ? "" : value.trim();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
     public static void setEnabled(Context context, boolean enabled) {
         SharedPreferences preferences = preferences(context);
         if (preferences == null) {
@@ -206,6 +237,77 @@ public final class GboardLocalLlmRuntime {
             String value = apiKey == null ? "" : apiKey.trim();
             preferences.edit().putString(PREF_API_KEY, value).commit();
         } catch (Throwable ignored) {
+        }
+    }
+
+    public static void setModelPath(Context context, String modelPath) {
+        SharedPreferences preferences = preferences(context);
+        if (preferences == null) {
+            return;
+        }
+        try {
+            String value = modelPath == null ? "" : modelPath.trim();
+            preferences.edit().putString(PREF_MODEL_PATH, value).commit();
+        } catch (Throwable ignored) {
+        }
+        synchronized (ENGINE_LOCK) {
+            releaseEngineLocked();
+        }
+    }
+
+    private static void releaseEngineLocked() {
+        if (engineHandle == 0) {
+            enginePath = null;
+            return;
+        }
+        try {
+            LlamaJNI.INSTANCE.nativeReleaseModel(engineHandle);
+        } catch (Throwable throwable) {
+            logError("failed to release llama.cpp model", throwable);
+        }
+        engineHandle = 0;
+        enginePath = null;
+    }
+
+    private static long loadEngineLocked(Context context) {
+        String path = readModelPath(preferences(context));
+        if (path.isEmpty()) {
+            throw new IllegalStateException("No model file selected");
+        }
+        if (engineHandle != 0 && path.equals(enginePath)) {
+            return engineHandle;
+        }
+        releaseEngineLocked();
+        File file = new File(path);
+        if (!file.isFile()) {
+            throw new IllegalStateException("Model file not found: " + path);
+        }
+        int threads = Math.max(2, Math.min(6, Runtime.getRuntime().availableProcessors() / 2));
+        long handle = LlamaJNI.INSTANCE.nativeLoadModel(path, DIRECT_CONTEXT_SIZE, threads, 0);
+        if (handle == 0) {
+            throw new IllegalStateException("llama.cpp could not load model: " + path);
+        }
+        engineHandle = handle;
+        enginePath = path;
+        log("loaded GGUF model: " + file.getName() + " threads=" + threads);
+        return handle;
+    }
+
+    private static String generateDirect(Context context, String systemPrompt, String userPrompt,
+            float temperature, int maxTokens) throws Exception {
+        synchronized (ENGINE_LOCK) {
+            long handle = loadEngineLocked(context);
+            int seed = (int) (System.currentTimeMillis() & 0x7fffffffL);
+            String json = LlamaJNI.INSTANCE.nativeComplete(
+                    handle, userPrompt, systemPrompt, maxTokens, temperature, 0.9f, 40, seed);
+            if (json == null || json.trim().isEmpty()) {
+                throw new IllegalStateException("empty llama.cpp result");
+            }
+            JSONObject object = new JSONObject(json);
+            if (object.has("error")) {
+                throw new IllegalStateException(object.optString("error", "inference failed"));
+            }
+            return object.optString("text", "");
         }
     }
 
@@ -354,8 +456,30 @@ public final class GboardLocalLlmRuntime {
 
     /** User-facing connection test, executed off the main thread. */
     public static String testConnection(Context context) {
+        SharedPreferences preferences = preferences(context);
+        String modelPath = readModelPath(preferences);
+        if (!modelPath.isEmpty()) {
+            try {
+                File file = new File(modelPath);
+                if (!file.isFile()) {
+                    return "Model file not found: " + modelPath;
+                }
+                synchronized (ENGINE_LOCK) {
+                    loadEngineLocked(context);
+                }
+                return "OK - local model loaded: " + file.getName()
+                        + " (" + (file.length() / (1024L * 1024L)) + " MB)";
+            } catch (Throwable throwable) {
+                return "Local model failed: " + throwable.getClass().getSimpleName()
+                        + (throwable.getMessage() == null ? "" : ": " + throwable.getMessage());
+            }
+        }
+        String configuredEndpoint = readEndpoint(preferences);
+        if (configuredEndpoint.isEmpty()) {
+            return "No model file selected. Choose a .gguf file or download the default model.";
+        }
         try {
-            String endpoint = resolveEndpoint(context);
+            String endpoint = normalizeChatUrl(configuredEndpoint);
             String modelsUrl = modelsUrlFor(endpoint);
             HttpURLConnection connection = null;
             try {
@@ -364,7 +488,7 @@ public final class GboardLocalLlmRuntime {
                 connection.setConnectTimeout(1500);
                 connection.setReadTimeout(3000);
                 connection.setUseCaches(false);
-                String apiKey = readApiKey(preferences(context));
+                String apiKey = readApiKey(preferences);
                 if (!apiKey.isEmpty()) {
                     connection.setRequestProperty("Authorization", "Bearer " + apiKey);
                 }
@@ -388,6 +512,91 @@ public final class GboardLocalLlmRuntime {
         } catch (Throwable throwable) {
             return "Connection failed: " + throwable.getClass().getSimpleName()
                     + (throwable.getMessage() == null ? "" : ": " + throwable.getMessage());
+        }
+    }
+
+    /** Downloads the small default GGUF model into the app's private files dir. */
+    public static boolean isModelDownloadRunning() {
+        return DOWNLOAD_RUNNING.get();
+    }
+
+    public static String downloadDefaultModel(Context context) throws Exception {
+        if (!DOWNLOAD_RUNNING.compareAndSet(false, true)) {
+            throw new IllegalStateException("A model download is already running");
+        }
+        File part = null;
+        HttpURLConnection connection = null;
+        try {
+            File dir = new File(context.getFilesDir(), "local_llm");
+            if (!dir.isDirectory() && !dir.mkdirs()) {
+                throw new IllegalStateException("Cannot create model directory: " + dir);
+            }
+            File target = new File(dir, DEFAULT_MODEL_FILE_NAME);
+            if (target.isFile() && target.length() > 100L * 1024L * 1024L
+                    && isGgufFile(target)) {
+                return target.getAbsolutePath();
+            }
+            if (target.exists() && !target.delete()) {
+                throw new IllegalStateException("Cannot replace model: " + target);
+            }
+            part = new File(dir, DEFAULT_MODEL_FILE_NAME + ".part");
+            connection = (HttpURLConnection) new URL(DEFAULT_MODEL_URL).openConnection();
+            connection.setInstanceFollowRedirects(true);
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(120000);
+            connection.setRequestProperty("User-Agent", "PixelBoard/1.4.3");
+            int code = connection.getResponseCode();
+            if (code != HttpURLConnection.HTTP_OK) {
+                throw new IllegalStateException("HTTP " + code + " downloading model");
+            }
+            int expected = connection.getContentLength();
+            long written = 0L;
+            try (InputStream input = connection.getInputStream();
+                    FileOutputStream output = new FileOutputStream(part)) {
+                byte[] buffer = new byte[65536];
+                int read;
+                while ((read = input.read(buffer)) != -1) {
+                    output.write(buffer, 0, read);
+                    written += read;
+                }
+                output.getFD().sync();
+            }
+            if (expected > 0 && written != expected) {
+                throw new IllegalStateException(
+                        "Incomplete model download: " + written + "/" + expected);
+            }
+            if (!isGgufFile(part)) {
+                throw new IllegalStateException("Downloaded file is not a GGUF model");
+            }
+            if (!part.renameTo(target)) {
+                throw new IllegalStateException("Cannot finalize model: " + target);
+            }
+            return target.getAbsolutePath();
+        } catch (Throwable throwable) {
+            if (part != null && part.exists()) {
+                part.delete();
+            }
+            if (throwable instanceof Exception) {
+                throw (Exception) throwable;
+            }
+            throw new IllegalStateException(throwable);
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+            DOWNLOAD_RUNNING.set(false);
+        }
+    }
+
+    private static boolean isGgufFile(File file) {
+        try (FileInputStream input = new FileInputStream(file)) {
+            byte[] magic = new byte[4];
+            if (input.read(magic) != 4) {
+                return false;
+            }
+            return magic[0] == 'G' && magic[1] == 'G' && magic[2] == 'U' && magic[3] == 'F';
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 
@@ -488,19 +697,44 @@ public final class GboardLocalLlmRuntime {
         if (safeText.trim().isEmpty()) {
             return buildErrorCandidate(styleEnum, "NO_OR_EMPTY_RESPONSE", mode, index);
         }
-        String endpoint = resolveEndpoint(context);
-        String model = resolveModel(context, endpoint);
-        String apiKey = readApiKey(preferences(context));
-        log("request mode=" + mode + " model=" + model + " endpoint=" + endpoint
-                + " chars=" + safeText.length());
+        SharedPreferences preferences = preferences(context);
         String systemPrompt = buildSystemPrompt(mode);
-        String userPrompt = buildUserPrompt(mode, safeText, instruction);
         String content;
-        try {
-            content = chatCompletion(endpoint, apiKey, model, systemPrompt, userPrompt, mode);
-        } catch (Throwable throwable) {
-            logError("HTTP request failed (" + endpoint + ")", throwable);
-            return buildErrorCandidate(styleEnum, "OTHER", mode, index);
+        String modelPath = readModelPath(preferences);
+        if (!modelPath.isEmpty()) {
+            String directText = safeText;
+            if (directText.length() > 4000) {
+                directText = directText.substring(0, 4000);
+                log("truncated text for local context: " + safeText.length() + " -> 4000 chars");
+            }
+            String directPrompt = buildUserPrompt(mode, directText, instruction);
+            log("request mode=" + mode + " engine=llama.cpp chars=" + directText.length());
+            try {
+                float temperature = "proofread".equalsIgnoreCase(mode) ? 0.1f : 0.4f;
+                content = generateDirect(context, systemPrompt, directPrompt,
+                        temperature, DIRECT_MAX_TOKENS);
+            } catch (Throwable throwable) {
+                logError("local GGUF inference failed", throwable);
+                return buildErrorCandidate(styleEnum, "OTHER", mode, index);
+            }
+        } else {
+            String endpoint = readEndpoint(preferences);
+            if (endpoint.isEmpty()) {
+                logError("no local model selected", null);
+                return buildErrorCandidate(styleEnum, "OTHER", mode, index);
+            }
+            endpoint = normalizeChatUrl(endpoint);
+            String model = resolveModel(context, endpoint);
+            String apiKey = readApiKey(preferences);
+            String userPrompt = buildUserPrompt(mode, safeText, instruction);
+            log("request mode=" + mode + " engine=http model=" + model + " endpoint=" + endpoint
+                    + " chars=" + safeText.length());
+            try {
+                content = chatCompletion(endpoint, apiKey, model, systemPrompt, userPrompt, mode);
+            } catch (Throwable throwable) {
+                logError("HTTP request failed (" + endpoint + ")", throwable);
+                return buildErrorCandidate(styleEnum, "OTHER", mode, index);
+            }
         }
         content = cleanOutput(content);
         if (content.isEmpty()) {
