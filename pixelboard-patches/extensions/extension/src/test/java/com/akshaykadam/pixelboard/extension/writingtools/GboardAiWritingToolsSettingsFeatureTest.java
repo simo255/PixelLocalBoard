@@ -52,7 +52,7 @@ public final class GboardAiWritingToolsSettingsFeatureTest {
         Assert.assertEquals(2, screen.getSections().size());
         Assert.assertEquals("Behavior", screen.getSections().get(0).getTitle());
         Assert.assertEquals("Local LLM", screen.getSections().get(1).getTitle());
-        Assert.assertEquals(7, screen.getRows().size());
+        Assert.assertEquals(9, screen.getRows().size());
         Assert.assertEquals(
                 "Show AI writing tools in the suggestion strip for instant proofreading, "
                         + "text rewriting, and smart suggestions.",
@@ -75,6 +75,10 @@ public final class GboardAiWritingToolsSettingsFeatureTest {
                 "Download LFM2.5 350M (~229 MB)"));
         Assert.assertNotNull(findCommandRow(screen.getRows(),
                 "Download Gemma 3 1B IT (~806 MB, recommended for French)"));
+        Assert.assertNotNull(findCommandRow(screen.getRows(),
+                "Download Qwen3.5 0.8B (~507 MB, Apache 2.0)"));
+        Assert.assertNotNull(findCommandRow(screen.getRows(),
+                "Download Ternary-Bonsai 2B Q2_0 (~547 MB, Apache 2.0)"));
         Assert.assertNotNull(findCommandRow(screen.getRows(), "Test local model"));
     }
 

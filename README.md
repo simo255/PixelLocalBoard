@@ -111,7 +111,7 @@ Proofread, Rephrase and tone rewriting can run **directly inside Gboard** on a G
 
 ### Requirements
 - The patched PixelBoard APK built from this fork (arm64-v8a).
-- A GGUF model file. For good French corrections use **Gemma 3 1B IT Q4_K_M** (~806 MB, recommended in the settings screen); `LFM2.5-350M-Q4_K_M.gguf` (~229 MB) is a faster/lighter fallback. You can also select any GGUF file already on the phone.
+- A GGUF model file. For good French corrections use **Gemma 3 1B IT Q4_K_M** (~806 MB, recommended in the settings screen); `LFM2.5-350M-Q4_K_M.gguf` (~229 MB) is a faster/lighter fallback. The settings screen also offers **Qwen3.5 0.8B IQ4_NL** (~507 MB, Apache 2.0) and **Ternary-Bonsai 2B Q2_0** (~547 MB, Apache 2.0), enabled by the newer bundled engine. You can also select any GGUF file already on the phone.
 
 ### Setup
 1. Open **PixelBoard Settings > ★ Advanced settings** (the last row of Gboard's settings), then scroll to the **Local LLM** section.
@@ -123,9 +123,9 @@ Proofread, Rephrase and tone rewriting can run **directly inside Gboard** on a G
 ### Notes
 - When **Use local LLM** is off, requests use the stock Google path.
 - Keep **AI Processing Backend** set to `GBOARD_SERVER` (the default); the local bridge replaces Gboard's server GenAI client. On-device AICore/Astrea backends bypass it.
-- Inference runs on the phone CPU (llama.cpp, NEON, arm64-v8a). A 350M Q4 model is a good starting point; larger models use more RAM and are slower.
+- Inference runs on the phone CPU (llama.cpp, NEON, arm64-v8a) through `net.ladenthin:llama-android:6.0.0` with the full Jinja chat template and reasoning disabled for writing tasks. A 350M Q4 model is a good starting point; larger models use more RAM and are slower.
 - Only Proofread and Rephrase/tone requests are rerouted. Gboard's generic prompt-template call is left on the stock path.
-- The bundled native engine is llama.cpp (MIT). Gemma 3 1B IT is subject to the Gemma Terms of Use; LFM2.5-350M uses the LFM Open License v1.0. Check the model license before redistribution.
+- The bundled native engine is llama.cpp via java-llama.cpp `llama-android` (MIT). Gemma 3 1B IT is subject to the Gemma Terms of Use; LFM2.5-350M uses the LFM Open License v1.0; Qwen3.5 0.8B and Ternary-Bonsai 2B use Apache 2.0. Check the model license before redistribution.
 
 ---
 

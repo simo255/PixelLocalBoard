@@ -3221,7 +3221,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         }
     }
 
-    private void runLocalLlmModelDownload(boolean recommended) {
+    private void runLocalLlmModelDownload(int model) {
         GboardPatchesSettingsContract.showMessage(this,
                 GboardSettingsText.get(this, R.string.gboard_patches_local_llm_downloading));
         if (GboardLocalLlmRuntime.isModelDownloadRunning()) {
@@ -3229,9 +3229,16 @@ public final class GboardPatchesSettingsActivity extends Activity
         }
         Thread thread = new Thread(() -> {
             try {
-                String path = recommended
-                        ? GboardLocalLlmRuntime.downloadRecommendedModel(this)
-                        : GboardLocalLlmRuntime.downloadDefaultModel(this);
+                String path;
+                if (model == 1) {
+                    path = GboardLocalLlmRuntime.downloadRecommendedModel(this);
+                } else if (model == 2) {
+                    path = GboardLocalLlmRuntime.downloadQwen35Model(this);
+                } else if (model == 3) {
+                    path = GboardLocalLlmRuntime.downloadBonsaiModel(this);
+                } else {
+                    path = GboardLocalLlmRuntime.downloadDefaultModel(this);
+                }
                 GboardLocalLlmRuntime.setModelPath(this, path);
                 final String name = new File(path).getName();
                 runOnUiThread(() -> {
@@ -3397,12 +3404,26 @@ public final class GboardPatchesSettingsActivity extends Activity
                 GboardSettingsText.get(context,
                         R.string.gboard_patches_local_llm_download_recommended_summary),
                 aiWritingToolsEnabled,
-                () -> runLocalLlmModelDownload(true)));
+                () -> runLocalLlmModelDownload(1)));
+        localLlmRows.add(new GboardPatchesSettingsContract.CommandRow(
+                GboardSettingsText.get(context,
+                        R.string.gboard_patches_local_llm_download_qwen_title),
+                GboardSettingsText.get(context,
+                        R.string.gboard_patches_local_llm_download_qwen_summary),
+                aiWritingToolsEnabled,
+                () -> runLocalLlmModelDownload(2)));
+        localLlmRows.add(new GboardPatchesSettingsContract.CommandRow(
+                GboardSettingsText.get(context,
+                        R.string.gboard_patches_local_llm_download_bonsai_title),
+                GboardSettingsText.get(context,
+                        R.string.gboard_patches_local_llm_download_bonsai_summary),
+                aiWritingToolsEnabled,
+                () -> runLocalLlmModelDownload(3)));
         localLlmRows.add(new GboardPatchesSettingsContract.CommandRow(
                 GboardSettingsText.get(context, R.string.gboard_patches_local_llm_download_title),
                 GboardSettingsText.get(context, R.string.gboard_patches_local_llm_download_summary),
                 aiWritingToolsEnabled,
-                () -> runLocalLlmModelDownload(false)));
+                () -> runLocalLlmModelDownload(0)));
         localLlmRows.add(new GboardPatchesSettingsContract.CommandRow(
                 GboardSettingsText.get(context, R.string.gboard_patches_local_llm_test_title),
                 GboardSettingsText.get(context, R.string.gboard_patches_local_llm_test_summary),

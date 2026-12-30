@@ -5,7 +5,9 @@ import android.content.SharedPreferences;
 import android.util.Log;
 import android.view.inputmethod.EditorInfo;
 
-import dev.ffmpegkit.llama.LlamaJNI;
+import net.ladenthin.llama.LlamaModel;
+import net.ladenthin.llama.Session;
+import net.ladenthin.llama.parameters.ModelParameters;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -26,6 +28,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
@@ -67,6 +70,14 @@ public final class GboardLocalLlmRuntime {
     public static final String RECOMMENDED_MODEL_URL =
             "https://huggingface.co/ggml-org/gemma-3-1b-it-GGUF/resolve/main/"
                     + RECOMMENDED_MODEL_FILE_NAME + "?download=true";
+    public static final String QWEN35_MODEL_FILE_NAME = "Qwen3.5-0.8B-IQ4_NL.gguf";
+    public static final String QWEN35_MODEL_URL =
+            "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/"
+                    + QWEN35_MODEL_FILE_NAME + "?download=true";
+    public static final String BONSAI_MODEL_FILE_NAME = "Ternary-Bonsai-2-2B-Q2_0.gguf";
+    public static final String BONSAI_MODEL_URL =
+            "https://huggingface.co/prism-ml/Ternary-Bonsai-2-2B-gguf/resolve/main/"
+                    + BONSAI_MODEL_FILE_NAME + "?download=true";
 
     private static final int DIRECT_CONTEXT_SIZE = 4096;
     private static final int DIRECT_MAX_TOKENS = 768;
@@ -76,7 +87,7 @@ public final class GboardLocalLlmRuntime {
             "(?i)(?:[àâäçéèêëîïôöùûüÿœæ]|\\b(?:le|la|les|des|une|est|je|tu|il|elle|nous|vous|"
                     + "ils|elles|pas|avec|pour|dans|que|qui|sur|ce|cette|mais|très|tres|sa|ça|"
                     + "mon|ton|son|leur|aux|du|au|et)\\b)");
-    private static long engineHandle;
+    private static LlamaModel engineModel;
     private static String enginePath;
 
     private static final int[] PROBE_PORTS = {
@@ -265,26 +276,26 @@ public final class GboardLocalLlmRuntime {
     }
 
     private static void releaseEngineLocked() {
-        if (engineHandle == 0) {
+        if (engineModel == null) {
             enginePath = null;
             return;
         }
         try {
-            LlamaJNI.INSTANCE.nativeReleaseModel(engineHandle);
+            engineModel.close();
         } catch (Throwable throwable) {
             logError("failed to release llama.cpp model", throwable);
         }
-        engineHandle = 0;
+        engineModel = null;
         enginePath = null;
     }
 
-    private static long loadEngineLocked(Context context) {
+    private static LlamaModel loadEngineLocked(Context context) {
         String path = readModelPath(preferences(context));
         if (path.isEmpty()) {
             throw new IllegalStateException("No model file selected");
         }
-        if (engineHandle != 0 && path.equals(enginePath)) {
-            return engineHandle;
+        if (engineModel != null && path.equals(enginePath)) {
+            return engineModel;
         }
         releaseEngineLocked();
         File file = new File(path);
@@ -292,31 +303,47 @@ public final class GboardLocalLlmRuntime {
             throw new IllegalStateException("Model file not found: " + path);
         }
         int threads = Math.max(2, Math.min(6, Runtime.getRuntime().availableProcessors() / 2));
-        long handle = LlamaJNI.INSTANCE.nativeLoadModel(path, DIRECT_CONTEXT_SIZE, threads, 0);
-        if (handle == 0) {
-            throw new IllegalStateException("llama.cpp could not load model: " + path);
-        }
-        engineHandle = handle;
+        ModelParameters parameters = new ModelParameters()
+                .setModel(path)
+                .setCtxSize(DIRECT_CONTEXT_SIZE)
+                .setThreads(threads)
+                .setThreadsBatch(threads)
+                .setGpuLayers(0)
+                .setReasoningBudget(0)
+                .enableJinja();
+        LlamaModel model = new LlamaModel(parameters);
+        engineModel = model;
         enginePath = path;
-        log("loaded GGUF model: " + file.getName() + " threads=" + threads);
-        return handle;
+        log("loaded GGUF model with llama-android 6.0.0: " + file.getName()
+                + " threads=" + threads);
+        return model;
     }
 
     private static String generateDirect(Context context, String systemPrompt, String userPrompt,
             float temperature, int maxTokens) throws Exception {
         synchronized (ENGINE_LOCK) {
-            long handle = loadEngineLocked(context);
+            LlamaModel model = loadEngineLocked(context);
             int seed = (int) (System.currentTimeMillis() & 0x7fffffffL);
-            String json = LlamaJNI.INSTANCE.nativeComplete(
-                    handle, userPrompt, systemPrompt, maxTokens, temperature, 0.9f, 40, seed);
-            if (json == null || json.trim().isEmpty()) {
-                throw new IllegalStateException("empty llama.cpp result");
+            Session session = new Session(model, 0, systemPrompt, params -> params
+                    .withNPredict(maxTokens)
+                    .withTemperature(temperature)
+                    .withTopP(0.9f)
+                    .withTopK(40)
+                    .withSeed(seed)
+                    .withChatTemplateKwargs(
+                            Collections.singletonMap("enable_thinking", "false")));
+            try {
+                String text = session.send(userPrompt);
+                if (text == null || text.trim().isEmpty()) {
+                    throw new IllegalStateException("empty llama.cpp result");
+                }
+                return text;
+            } finally {
+                try {
+                    session.close();
+                } catch (Throwable ignored) {
+                }
             }
-            JSONObject object = new JSONObject(json);
-            if (object.has("error")) {
-                throw new IllegalStateException(object.optString("error", "inference failed"));
-            }
-            return object.optString("text", "");
         }
     }
 
@@ -535,6 +562,14 @@ public final class GboardLocalLlmRuntime {
 
     public static String downloadRecommendedModel(Context context) throws Exception {
         return downloadModel(context, RECOMMENDED_MODEL_URL, RECOMMENDED_MODEL_FILE_NAME);
+    }
+
+    public static String downloadQwen35Model(Context context) throws Exception {
+        return downloadModel(context, QWEN35_MODEL_URL, QWEN35_MODEL_FILE_NAME);
+    }
+
+    public static String downloadBonsaiModel(Context context) throws Exception {
+        return downloadModel(context, BONSAI_MODEL_URL, BONSAI_MODEL_FILE_NAME);
     }
 
     private static String downloadModel(Context context, String url, String fileName)

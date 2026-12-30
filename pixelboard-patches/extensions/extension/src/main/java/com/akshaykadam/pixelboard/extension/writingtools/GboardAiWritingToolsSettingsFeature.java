@@ -72,6 +72,10 @@ public final class GboardAiWritingToolsSettingsFeature
     private final String localLlmDownloadSummary;
     private final String localLlmDownloadRecommendedTitle;
     private final String localLlmDownloadRecommendedSummary;
+    private final String localLlmDownloadQwenTitle;
+    private final String localLlmDownloadQwenSummary;
+    private final String localLlmDownloadBonsaiTitle;
+    private final String localLlmDownloadBonsaiSummary;
     private final String localLlmDownloading;
     private final String localLlmDownloaded;
     private final String localLlmDownloadFailed;
@@ -153,6 +157,14 @@ public final class GboardAiWritingToolsSettingsFeature
                 R.string.gboard_patches_local_llm_download_recommended_title);
         localLlmDownloadRecommendedSummary = GboardSettingsText.get(context,
                 R.string.gboard_patches_local_llm_download_recommended_summary);
+        localLlmDownloadQwenTitle = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_download_qwen_title);
+        localLlmDownloadQwenSummary = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_download_qwen_summary);
+        localLlmDownloadBonsaiTitle = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_download_bonsai_title);
+        localLlmDownloadBonsaiSummary = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_download_bonsai_summary);
         localLlmDownloading = GboardSettingsText.get(context,
                 R.string.gboard_patches_local_llm_downloading);
         localLlmDownloaded = GboardSettingsText.get(context,
@@ -279,13 +291,25 @@ public final class GboardAiWritingToolsSettingsFeature
                 localLlmDownloadRecommendedTitle,
                 localLlmDownloadRecommendedSummary,
                 enabled,
-                () -> runModelDownload(host, true)));
+                () -> runModelDownload(host, 1)));
+
+        rows.add(new GboardPatchesSettingsContract.CommandRow(
+                localLlmDownloadQwenTitle,
+                localLlmDownloadQwenSummary,
+                enabled,
+                () -> runModelDownload(host, 2)));
+
+        rows.add(new GboardPatchesSettingsContract.CommandRow(
+                localLlmDownloadBonsaiTitle,
+                localLlmDownloadBonsaiSummary,
+                enabled,
+                () -> runModelDownload(host, 3)));
 
         rows.add(new GboardPatchesSettingsContract.CommandRow(
                 localLlmDownloadTitle,
                 localLlmDownloadSummary,
                 enabled,
-                () -> runModelDownload(host, false)));
+                () -> runModelDownload(host, 0)));
 
         rows.add(new GboardPatchesSettingsContract.CommandRow(
                 localLlmTestTitle,
@@ -295,7 +319,7 @@ public final class GboardAiWritingToolsSettingsFeature
         return rows;
     }
 
-    private void runModelDownload(GboardPatchesSettingsContract.FeatureHost host, boolean recommended) {
+    private void runModelDownload(GboardPatchesSettingsContract.FeatureHost host, int model) {
         final Context context = host.getContext();
         final Handler mainHandler = new Handler(Looper.getMainLooper());
         GboardPatchesSettingsContract.showMessage(host, localLlmDownloading);
@@ -304,9 +328,16 @@ public final class GboardAiWritingToolsSettingsFeature
         }
         Thread thread = new Thread(() -> {
             try {
-                String path = recommended
-                        ? GboardLocalLlmRuntime.downloadRecommendedModel(context)
-                        : GboardLocalLlmRuntime.downloadDefaultModel(context);
+                String path;
+                if (model == 1) {
+                    path = GboardLocalLlmRuntime.downloadRecommendedModel(context);
+                } else if (model == 2) {
+                    path = GboardLocalLlmRuntime.downloadQwen35Model(context);
+                } else if (model == 3) {
+                    path = GboardLocalLlmRuntime.downloadBonsaiModel(context);
+                } else {
+                    path = GboardLocalLlmRuntime.downloadDefaultModel(context);
+                }
                 GboardLocalLlmRuntime.setModelPath(context, path);
                 final String name = new File(path).getName();
                 mainHandler.post(() -> {

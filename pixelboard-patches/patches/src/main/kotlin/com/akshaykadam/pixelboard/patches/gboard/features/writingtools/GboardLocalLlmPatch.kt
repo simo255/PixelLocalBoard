@@ -18,12 +18,18 @@ import com.akshaykadam.pixelboard.patches.shared.bytecodePatch
 import com.akshaykadam.pixelboard.patches.shared.resourcePatch
 
 private val LOCAL_LLM_NATIVE_LIBS = listOf(
-    "libc++_shared.so",
     "libggml-base.so",
-    "libggml-cpu.so",
+    "libggml-cpu-android_armv8.0_1.so",
+    "libggml-cpu-android_armv8.2_1.so",
+    "libggml-cpu-android_armv8.2_2.so",
+    "libggml-cpu-android_armv8.6_1.so",
+    "libggml-cpu-android_armv9.0_1.so",
+    "libggml-cpu-android_armv9.2_1.so",
+    "libggml-cpu-android_armv9.2_2.so",
     "libggml.so",
+    "libjllama.so",
     "libllama.so",
-    "libllama_jni.so",
+    "libmtmd.so",
 )
 
 /**

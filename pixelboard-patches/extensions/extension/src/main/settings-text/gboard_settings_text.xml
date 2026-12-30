@@ -754,6 +754,22 @@
         <translation locale="en">Better French corrections than the 350M model. One-time download; runs fully on-device after that.</translation>
         <translation locale="fr">Meilleures corrections en français que le modèle 350M. Téléchargement unique ; fonctionne ensuite entièrement sur l\'appareil.</translation>
     </string>
+    <string name="gboard_patches_local_llm_download_qwen_title">
+        <translation locale="en">Download Qwen3.5 0.8B (~507 MB, Apache 2.0)</translation>
+        <translation locale="fr">Télécharger Qwen3.5 0.8B (~507 Mo, Apache 2.0)</translation>
+    </string>
+    <string name="gboard_patches_local_llm_download_qwen_summary">
+        <translation locale="en">Recent small model; requires llama-android 6.0.0 (bundled). One-time download; runs fully on-device after that.</translation>
+        <translation locale="fr">Petit modèle récent ; nécessite llama-android 6.0.0 (intégré). Téléchargement unique ; fonctionne ensuite entièrement sur l\'appareil.</translation>
+    </string>
+    <string name="gboard_patches_local_llm_download_bonsai_title">
+        <translation locale="en">Download Ternary-Bonsai 2B Q2_0 (~547 MB, Apache 2.0)</translation>
+        <translation locale="fr">Télécharger Ternary-Bonsai 2B Q2_0 (~547 Mo, Apache 2.0)</translation>
+    </string>
+    <string name="gboard_patches_local_llm_download_bonsai_summary">
+        <translation locale="en">Recent ternary 2B model; requires llama-android 6.0.0 (bundled). One-time download; runs fully on-device after that.</translation>
+        <translation locale="fr">Modèle ternaire 2B récent ; nécessite llama-android 6.0.0 (intégré). Téléchargement unique ; fonctionne ensuite entièrement sur l\'appareil.</translation>
+    </string>
     <string name="gboard_patches_local_llm_downloading">
         <translation locale="en">Downloading model…</translation>
         <translation locale="fr">Téléchargement du modèle…</translation>

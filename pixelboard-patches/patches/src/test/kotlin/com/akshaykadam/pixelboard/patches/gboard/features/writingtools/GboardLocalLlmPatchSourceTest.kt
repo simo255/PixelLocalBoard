@@ -27,7 +27,8 @@ class GboardLocalLlmPatchSourceTest {
         assertFalse(source.contains("GENERATE_HELPER"))
         assertTrue(source.contains("setAndroidAttribute(\"usesCleartextTraffic\", \"true\")"))
         assertTrue(source.contains("setAndroidAttribute(\"extractNativeLibs\", \"true\")"))
-        assertTrue(source.contains("libllama_jni.so"))
+        assertTrue(source.contains("libjllama.so"))
+        assertTrue(source.contains("libggml-cpu-android_armv8.0_1.so"))
     }
 
     private fun repositoryRoot(): Path {

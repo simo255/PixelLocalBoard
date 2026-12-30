@@ -72,6 +72,7 @@ android {
     }
 
     defaultConfig {
+        minSdk = 28
         buildConfigField("String", "PATCH_AUTHOR", "\"Akshay Kadam\"")
         buildConfigField("String", "PATCH_AUTHOR_URL", "\"https://github.com/Akshayykadam\"")
         buildConfigField(
@@ -99,6 +100,7 @@ android {
 }
 
 dependencies {
+    implementation("net.ladenthin:llama-android:6.0.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
 }
