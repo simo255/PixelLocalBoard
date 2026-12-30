@@ -64,12 +64,12 @@ internal val gboardLocalLlmBytecodePatch = bytecodePatch(
         }
             ?: return@execute
         proofread.prependLocalHook(
-            contextRegister = "p1",
+            contextRegister = "p1 .. p1",
             helperCall = RuntimeCallId.LOCAL_LLM_RUNTIME_PROOFREAD,
             helperRegisters = "p1 .. p8",
         )
         stylize.prependLocalHook(
-            contextRegister = "p5",
+            contextRegister = "p5 .. p5",
             helperCall = RuntimeCallId.LOCAL_LLM_RUNTIME_STYLIZE,
             helperRegisters = "p1 .. p7",
         )

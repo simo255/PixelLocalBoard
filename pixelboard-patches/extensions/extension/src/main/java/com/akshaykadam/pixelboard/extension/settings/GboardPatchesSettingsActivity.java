@@ -84,6 +84,7 @@ import com.akshaykadam.pixelboard.extension.advancedvoice.GboardAdvancedVoiceSet
 import com.akshaykadam.pixelboard.extension.rambler.GboardRamblerSettings;
 import com.akshaykadam.pixelboard.extension.translate.GboardTranslateClipboardRuntime;
 import com.akshaykadam.pixelboard.extension.writingtools.GboardAiWritingToolsSettings;
+import com.akshaykadam.pixelboard.extension.writingtools.GboardLocalLlmRuntime;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -3220,6 +3221,59 @@ public final class GboardPatchesSettingsActivity extends Activity
         }
     }
 
+    private void runLocalLlmModelDownload() {
+        GboardPatchesSettingsContract.showMessage(this,
+                GboardSettingsText.get(this, R.string.gboard_patches_local_llm_downloading));
+        if (GboardLocalLlmRuntime.isModelDownloadRunning()) {
+            return;
+        }
+        Thread thread = new Thread(() -> {
+            try {
+                String path = GboardLocalLlmRuntime.downloadDefaultModel(this);
+                GboardLocalLlmRuntime.setModelPath(this, path);
+                final String name = new File(path).getName();
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    GboardPatchesSettingsContract.showMessage(this,
+                            GboardSettingsText.format(this,
+                                    R.string.gboard_patches_local_llm_downloaded, name));
+                    renderCurrentScreenSafely();
+                });
+            } catch (Throwable throwable) {
+                final String detail = throwable.getMessage() == null
+                        ? throwable.getClass().getSimpleName() : throwable.getMessage();
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    GboardPatchesSettingsContract.showMessage(this,
+                            GboardSettingsText.format(this,
+                                    R.string.gboard_patches_local_llm_download_failed, detail));
+                });
+            }
+        }, "PixelBoardLocalLlmDownload");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private void runLocalLlmConnectionTest() {
+        GboardPatchesSettingsContract.showMessage(this,
+                GboardSettingsText.get(this, R.string.gboard_patches_local_llm_test_testing));
+        Thread thread = new Thread(() -> {
+            final String result = GboardLocalLlmRuntime.testConnection(this);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                GboardPatchesSettingsContract.showMessage(this, result);
+            });
+        }, "PixelBoardLocalLlmTest");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
     private GboardPatchesSettingsContract.Screen buildRootScreen() {
         Context context = this;
         SharedPreferences writingPrefs = GboardAiWritingToolsSettings.preferences(context);
@@ -3302,6 +3356,50 @@ public final class GboardPatchesSettingsActivity extends Activity
                     }
                 }));
 
+        List<GboardPatchesSettingsContract.Row> localLlmRows =
+                new ArrayList<GboardPatchesSettingsContract.Row>();
+        final String localModelPath = GboardLocalLlmRuntime.readModelPath(writingPrefs);
+        localLlmRows.add(new GboardPatchesSettingsContract.ToggleRow(
+                GboardSettingsText.get(context, R.string.gboard_patches_local_llm_enabled_title),
+                GboardSettingsText.get(context, R.string.gboard_patches_local_llm_enabled_summary),
+                aiWritingToolsEnabled,
+                GboardLocalLlmRuntime.isEnabled(writingPrefs),
+                value -> {
+                    GboardLocalLlmRuntime.setEnabled(context, value);
+                    renderCurrentScreenSafely();
+                }));
+        final String localModelSummary = localModelPath.isEmpty()
+                ? GboardSettingsText.get(context,
+                        R.string.gboard_patches_local_llm_model_file_summary_none)
+                : GboardSettingsText.format(context,
+                        R.string.gboard_patches_local_llm_model_file_summary_selected,
+                        new File(localModelPath).getName());
+        localLlmRows.add(new GboardPatchesSettingsContract.CommandRow(
+                GboardSettingsText.get(context, R.string.gboard_patches_local_llm_model_file_title),
+                localModelSummary,
+                aiWritingToolsEnabled,
+                () -> GboardPatchesSettingsContract.openModelDocument(
+                        this,
+                        new String[]{"*/*"},
+                        (displayName, localPath) -> {
+                            GboardLocalLlmRuntime.setModelPath(context, localPath);
+                            GboardPatchesSettingsContract.showMessage(this,
+                                    GboardSettingsText.format(context,
+                                            R.string.gboard_patches_local_llm_model_selected,
+                                            displayName));
+                            renderCurrentScreenSafely();
+                        })));
+        localLlmRows.add(new GboardPatchesSettingsContract.CommandRow(
+                GboardSettingsText.get(context, R.string.gboard_patches_local_llm_download_title),
+                GboardSettingsText.get(context, R.string.gboard_patches_local_llm_download_summary),
+                aiWritingToolsEnabled,
+                () -> runLocalLlmModelDownload()));
+        localLlmRows.add(new GboardPatchesSettingsContract.CommandRow(
+                GboardSettingsText.get(context, R.string.gboard_patches_local_llm_test_title),
+                GboardSettingsText.get(context, R.string.gboard_patches_local_llm_test_summary),
+                aiWritingToolsEnabled,
+                () -> runLocalLlmConnectionTest()));
+
         List<GboardPatchesSettingsContract.Row> ramblerRows =
                 new ArrayList<GboardPatchesSettingsContract.Row>();
 
@@ -3383,6 +3481,10 @@ public final class GboardPatchesSettingsActivity extends Activity
         sections.add(new GboardPatchesSettingsContract.Section(
                 GboardSettingsText.get(context, R.string.gboard_patches_section_writing_tools),
                 writingToolsRows));
+        sections.add(new GboardPatchesSettingsContract.Section(
+                GboardSettingsText.get(context,
+                        R.string.gboard_patches_ai_writing_tools_section_local_llm),
+                localLlmRows));
         sections.add(new GboardPatchesSettingsContract.Section(
                 GboardSettingsText.get(context, R.string.gboard_patches_section_rambler_voice),
                 ramblerRows));

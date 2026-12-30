@@ -114,8 +114,8 @@ Proofread, Rephrase and tone rewriting can run **directly inside Gboard** on a G
 - A GGUF model file (for example `LFM2.5-350M-Q4_K_M.gguf`, ~229 MB). You can download the default model from the settings screen, or select any GGUF file already on the phone.
 
 ### Setup
-1. Open **★ Advanced settings > AI Writing Tools** in PixelBoard settings.
-2. In the **Local LLM** section, turn on **Use local LLM**.
+1. Open **PixelBoard Settings > ★ Advanced settings** (the last row of Gboard's settings), then scroll to the **Local LLM** section.
+2. Turn on **Use local LLM**.
 3. Tap **Download LFM2.5 350M (~229 MB)** once, or tap **Model file (.gguf)** and choose a GGUF file from the phone. The file is copied into PixelBoard's private storage.
 4. Tap **Test local model** to load it in Gboard. This can take a few seconds; the first writing-tools request also loads it.
 5. Type in any app, open Writing Tools, and choose Proofread or a tone (Professional, Casual, Concise, Emotive, ...).
