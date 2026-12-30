@@ -1,0 +1,940 @@
+package com.akshaykadam.pixelboard.extension.writingtools;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.util.Log;
+import android.view.inputmethod.EditorInfo;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * Local LLM bridge for Gboard AI Writing Tools.
+ *
+ * <p>Intercepts the stock GenAI gRPC client ({@code osq}) and sends Proofread,
+ * Rephrase and tone requests to an OpenAI-compatible HTTP server running on the
+ * phone (PocketPal, Ollama, ChatterUI, llama.cpp server, ...) instead of Google.
+ * The stock Gboard UI is kept untouched: the response is converted back into
+ * Gboard's internal {@code wyz<ovx>} result list.</p>
+ */
+public final class GboardLocalLlmRuntime {
+    private static final String TAG = "GboardPatches";
+    private static final String LOG_PREFIX = "[pixel-local-llm] ";
+
+    public static final String PREF_ENABLED = "pref_local_llm_enabled";
+    public static final String PREF_ENDPOINT = "pref_local_llm_endpoint";
+    public static final String PREF_MODEL = "pref_local_llm_model";
+    public static final String PREF_API_KEY = "pref_local_llm_api_key";
+
+    public static final String DEFAULT_ENDPOINT = "http://127.0.0.1:8080/v1/chat/completions";
+
+    private static final int[] PROBE_PORTS = {
+            8080, 11434, 8081, 8000, 1234, 1337, 5000, 3000, 8001, 11435, 8082, 12345
+    };
+
+    private static final int CONNECT_TIMEOUT_MS = 800;
+    private static final int READ_TIMEOUT_MS = 120000;
+    private static final int PROBE_CONNECT_TIMEOUT_MS = 350;
+    private static final int PROBE_READ_TIMEOUT_MS = 600;
+
+    private static final AtomicInteger LOG_COUNT = new AtomicInteger();
+    private static final AtomicInteger ERROR_LOG_COUNT = new AtomicInteger();
+    private static final ExecutorService EXECUTOR = Executors.newCachedThreadPool(
+            new ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable runnable) {
+                    Thread thread = new Thread(runnable, "PixelBoardLocalLlm");
+                    thread.setDaemon(true);
+                    return thread;
+                }
+            });
+
+    private static volatile String cachedEndpoint;
+    private static volatile long cachedEndpointAt;
+    private static volatile String cachedModel;
+    private static volatile String cachedModelEndpoint;
+
+    private GboardLocalLlmRuntime() {
+    }
+
+    // ---------------------------------------------------------------------
+    // Settings
+    // ---------------------------------------------------------------------
+
+    public static SharedPreferences preferences(Context context) {
+        Context applicationContext = context == null ? null : context.getApplicationContext();
+        Context lookupContext = applicationContext != null ? applicationContext : context;
+        if (lookupContext == null) {
+            return null;
+        }
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 24) {
+                android.os.UserManager um = (android.os.UserManager) lookupContext
+                        .getSystemService(Context.USER_SERVICE);
+                if (um != null && !um.isUserUnlocked()) {
+                    Context dpsContext = lookupContext.createDeviceProtectedStorageContext();
+                    if (dpsContext != null) {
+                        return dpsContext.getSharedPreferences(
+                                GboardAiWritingToolsSettings.PREF_FILE, Context.MODE_PRIVATE);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return lookupContext.getSharedPreferences(
+                GboardAiWritingToolsSettings.PREF_FILE, Context.MODE_PRIVATE);
+    }
+
+    public static boolean isEnabled(Context context) {
+        return isEnabled(preferences(context));
+    }
+
+    public static boolean isEnabled(SharedPreferences preferences) {
+        if (preferences == null) {
+            return false;
+        }
+        try {
+            return preferences.getBoolean(PREF_ENABLED, false);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static String readEndpoint(SharedPreferences preferences) {
+        if (preferences == null) {
+            return "";
+        }
+        try {
+            String value = preferences.getString(PREF_ENDPOINT, "");
+            return value == null ? "" : value.trim();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    public static String readModel(SharedPreferences preferences) {
+        if (preferences == null) {
+            return "";
+        }
+        try {
+            String value = preferences.getString(PREF_MODEL, "");
+            return value == null ? "" : value.trim();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    public static String readApiKey(SharedPreferences preferences) {
+        if (preferences == null) {
+            return "";
+        }
+        try {
+            String value = preferences.getString(PREF_API_KEY, "");
+            return value == null ? "" : value.trim();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    public static void setEnabled(Context context, boolean enabled) {
+        SharedPreferences preferences = preferences(context);
+        if (preferences == null) {
+            return;
+        }
+        try {
+            preferences.edit().putBoolean(PREF_ENABLED, enabled).commit();
+            clearProbeCache();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void setEndpoint(Context context, String endpoint) {
+        SharedPreferences preferences = preferences(context);
+        if (preferences == null) {
+            return;
+        }
+        try {
+            String value = endpoint == null ? "" : endpoint.trim();
+            preferences.edit().putString(PREF_ENDPOINT, value).commit();
+            clearProbeCache();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void setModel(Context context, String model) {
+        SharedPreferences preferences = preferences(context);
+        if (preferences == null) {
+            return;
+        }
+        try {
+            String value = model == null ? "" : model.trim();
+            preferences.edit().putString(PREF_MODEL, value).commit();
+            cachedModel = null;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void setApiKey(Context context, String apiKey) {
+        SharedPreferences preferences = preferences(context);
+        if (preferences == null) {
+            return;
+        }
+        try {
+            String value = apiKey == null ? "" : apiKey.trim();
+            preferences.edit().putString(PREF_API_KEY, value).commit();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void clearProbeCache() {
+        cachedEndpoint = null;
+        cachedEndpointAt = 0L;
+        cachedModel = null;
+        cachedModelEndpoint = null;
+    }
+
+    /** Turns a user supplied URL into a chat-completions URL. */
+    public static String normalizeChatUrl(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String value = raw.trim();
+        if (value.isEmpty()) {
+            return "";
+        }
+        if (!value.startsWith("http://") && !value.startsWith("https://")) {
+            value = "http://" + value;
+        }
+        while (value.endsWith("/")) {
+            value = value.substring(0, value.length() - 1);
+        }
+        if (value.endsWith("/chat/completions")) {
+            return value;
+        }
+        if (value.endsWith("/v1")) {
+            return value + "/chat/completions";
+        }
+        // Bare host or custom prefix: use the standard OpenAI compatible path.
+        return value + "/v1/chat/completions";
+    }
+
+    private static String modelsUrlFor(String chatUrl) {
+        if (chatUrl.endsWith("/chat/completions")) {
+            return chatUrl.substring(0, chatUrl.length() - "/chat/completions".length()) + "/models";
+        }
+        return chatUrl + "/models";
+    }
+
+    /** Resolves the configured endpoint, or auto-discovers a local server. */
+    public static String resolveEndpoint(Context context) {
+        SharedPreferences preferences = preferences(context);
+        String configured = readEndpoint(preferences);
+        if (!configured.isEmpty()) {
+            return normalizeChatUrl(configured);
+        }
+        String cached = cachedEndpoint;
+        long now = System.currentTimeMillis();
+        if (cached != null && now - cachedEndpointAt < 30000L) {
+            return cached;
+        }
+        String discovered = probeLocalServers();
+        if (discovered != null) {
+            cachedEndpoint = discovered;
+            cachedEndpointAt = now;
+            log("auto-detected local server: " + discovered);
+            return discovered;
+        }
+        cachedEndpoint = DEFAULT_ENDPOINT;
+        cachedEndpointAt = now;
+        return DEFAULT_ENDPOINT;
+    }
+
+    private static String probeLocalServers() {
+        for (int port : PROBE_PORTS) {
+            String base = "http://127.0.0.1:" + port;
+            String modelsUrl = base + "/v1/models";
+            String body = httpGetQuiet(modelsUrl, PROBE_CONNECT_TIMEOUT_MS, PROBE_READ_TIMEOUT_MS);
+            if (body != null && body.contains("\"data\"")) {
+                String model = firstModelId(body);
+                if (model != null && !model.isEmpty()) {
+                    cachedModel = model;
+                    cachedModelEndpoint = base + "/v1/chat/completions";
+                }
+                return base + "/v1/chat/completions";
+            }
+        }
+        return null;
+    }
+
+    /** Resolves the model id: configured value, else first model of /v1/models. */
+    public static String resolveModel(Context context, String chatUrl) {
+        SharedPreferences preferences = preferences(context);
+        String configured = readModel(preferences);
+        if (!configured.isEmpty()) {
+            return configured;
+        }
+        if (cachedModel != null && chatUrl.equals(cachedModelEndpoint)) {
+            return cachedModel;
+        }
+        String body = httpGetQuiet(modelsUrlFor(chatUrl), PROBE_CONNECT_TIMEOUT_MS, 2000);
+        if (body != null) {
+            String model = firstModelId(body);
+            if (model != null && !model.isEmpty()) {
+                cachedModel = model;
+                cachedModelEndpoint = chatUrl;
+                return model;
+            }
+        }
+        return "local";
+    }
+
+    private static String firstModelId(String body) {
+        try {
+            JSONObject json = new JSONObject(body);
+            JSONArray data = json.optJSONArray("data");
+            if (data != null && data.length() > 0) {
+                JSONObject first = data.optJSONObject(0);
+                if (first != null) {
+                    String id = first.optString("id", "");
+                    if (!id.isEmpty()) {
+                        return id;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static String httpGetQuiet(String urlString, int connectTimeout, int readTimeout) {
+        HttpURLConnection connection = null;
+        try {
+            URL url = new URL(urlString);
+            connection = (HttpURLConnection) url.openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(connectTimeout);
+            connection.setReadTimeout(readTimeout);
+            connection.setUseCaches(false);
+            int code = connection.getResponseCode();
+            if (code != HttpURLConnection.HTTP_OK) {
+                return null;
+            }
+            return readAll(connection.getInputStream());
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    /** User-facing connection test, executed off the main thread. */
+    public static String testConnection(Context context) {
+        try {
+            String endpoint = resolveEndpoint(context);
+            String modelsUrl = modelsUrlFor(endpoint);
+            HttpURLConnection connection = null;
+            try {
+                connection = (HttpURLConnection) new URL(modelsUrl).openConnection();
+                connection.setRequestMethod("GET");
+                connection.setConnectTimeout(1500);
+                connection.setReadTimeout(3000);
+                connection.setUseCaches(false);
+                String apiKey = readApiKey(preferences(context));
+                if (!apiKey.isEmpty()) {
+                    connection.setRequestProperty("Authorization", "Bearer " + apiKey);
+                }
+                int code = connection.getResponseCode();
+                if (code == HttpURLConnection.HTTP_OK) {
+                    String body = readAll(connection.getInputStream());
+                    String model = firstModelId(body);
+                    if (model == null) {
+                        model = resolveModel(context, endpoint);
+                    }
+                    return "OK (" + code + ") " + endpoint + " - model: " + model;
+                }
+                String detail = safeErrorBody(connection);
+                return "HTTP " + code + " from " + modelsUrl
+                        + (detail.isEmpty() ? "" : ": " + detail);
+            } finally {
+                if (connection != null) {
+                    connection.disconnect();
+                }
+            }
+        } catch (Throwable throwable) {
+            return "Connection failed: " + throwable.getClass().getSimpleName()
+                    + (throwable.getMessage() == null ? "" : ": " + throwable.getMessage());
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Gboard GenAI client hooks (called from patched smali)
+    // ---------------------------------------------------------------------
+
+    /**
+     * Proofread hook. Mirrors osq.e(Context, text, instruction, EditorInfo,
+     * sky, yxh, rme, oth) -> ycd.
+     */
+    public static Object proofread(Context context, String text, String instruction,
+            EditorInfo editorInfo, Object sky, Object yxh, Object rme, Object oth) {
+        return generateAsync(context, text, instruction, "proofread", null);
+    }
+
+    /**
+     * Stylization hook. Mirrors osq.f(text, wyz styles, EditorInfo, yxh,
+     * Context, rme, oth) -> ycd.
+     */
+    public static Object stylize(String text, Object styles, EditorInfo editorInfo, Object yxh,
+            Context context, Object rme, Object oth) {
+        List<Object> styleEnums = new ArrayList<Object>();
+        try {
+            if (styles instanceof List) {
+                for (Object style : (List<?>) styles) {
+                    if (style != null) {
+                        styleEnums.add(style);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (styleEnums.isEmpty()) {
+            styleEnums.add(null);
+        }
+        return generateStylesAsync(context, text, styleEnums);
+    }
+
+    private static Object generateStylesAsync(final Context context, final String text,
+            final List<Object> styleEnums) {
+        final CompletableFuture<Object> future = new CompletableFuture<Object>();
+        EXECUTOR.execute(new Runnable() {
+            @Override
+            public void run() {
+                Object result;
+                try {
+                    List<Object> candidates = new ArrayList<Object>();
+                    for (int index = 0; index < styleEnums.size(); index++) {
+                        Object styleEnum = styleEnums.get(index);
+                        String mode = "style:" + styleModeName(styleEnum);
+                        candidates.add(executeCandidate(context, text, null, mode, styleEnum, index));
+                    }
+                    result = wrapCandidates(candidates);
+                } catch (Throwable throwable) {
+                    logError("style request failed", throwable);
+                    Object styleEnum = styleEnums.get(0);
+                    result = wrapSingleCandidate(
+                            buildErrorCandidate(styleEnum, "OTHER",
+                                    "style:" + styleModeName(styleEnum), 0));
+                }
+                future.complete(result);
+            }
+        });
+        return wrapFuture(future);
+    }
+
+    private static String styleModeName(Object styleEnum) {
+        if (styleEnum instanceof Enum) {
+            return ((Enum<?>) styleEnum).name();
+        }
+        return styleEnum == null ? "rephrase" : String.valueOf(styleEnum);
+    }
+
+    private static Object generateAsync(final Context context, final String text,
+            final String instruction, final String mode, final Object styleEnum) {
+        final CompletableFuture<Object> future = new CompletableFuture<Object>();
+        EXECUTOR.execute(new Runnable() {
+            @Override
+            public void run() {
+                Object result;
+                try {
+                    result = wrapSingleCandidate(
+                            executeCandidate(context, text, instruction, mode, styleEnum, 0));
+                } catch (Throwable throwable) {
+                    logError("request failed", throwable);
+                    result = wrapSingleCandidate(buildErrorCandidate(styleEnum, "OTHER", mode, 0));
+                }
+                future.complete(result);
+            }
+        });
+        return wrapFuture(future);
+    }
+
+    private static Object executeCandidate(Context context, String text, String instruction,
+            String mode, Object styleEnum, int index) {
+        String safeText = text == null ? "" : text;
+        if (safeText.trim().isEmpty()) {
+            return buildErrorCandidate(styleEnum, "NO_OR_EMPTY_RESPONSE", mode, index);
+        }
+        String endpoint = resolveEndpoint(context);
+        String model = resolveModel(context, endpoint);
+        String apiKey = readApiKey(preferences(context));
+        log("request mode=" + mode + " model=" + model + " endpoint=" + endpoint
+                + " chars=" + safeText.length());
+        String systemPrompt = buildSystemPrompt(mode);
+        String userPrompt = buildUserPrompt(mode, safeText, instruction);
+        String content;
+        try {
+            content = chatCompletion(endpoint, apiKey, model, systemPrompt, userPrompt, mode);
+        } catch (Throwable throwable) {
+            logError("HTTP request failed (" + endpoint + ")", throwable);
+            return buildErrorCandidate(styleEnum, "OTHER", mode, index);
+        }
+        content = cleanOutput(content);
+        if (content.isEmpty()) {
+            logError("empty response from local model", null);
+            return buildErrorCandidate(styleEnum, "NO_OR_EMPTY_RESPONSE", mode, index);
+        }
+        log("response mode=" + mode + " chars=" + content.length());
+        return buildSuccessCandidate(styleEnum, content, mode, index);
+    }
+
+    private static String buildSystemPrompt(String mode) {
+        return "You are a writing assistant embedded in an Android keyboard. "
+                + "Follow the user's instruction exactly. "
+                + "Return ONLY the resulting text, with no explanations, no preamble, "
+                + "no markdown code fences and no surrounding quotes. "
+                + "Keep the same language as the input text unless the instruction says otherwise.";
+    }
+
+    private static String buildUserPrompt(String mode, String text, String instruction) {
+        String lower = mode == null ? "" : mode.toLowerCase(Locale.US);
+        String task;
+        if ("proofread".equals(lower)) {
+            task = "Proofread the following text. Fix spelling, grammar, punctuation and "
+                    + "capitalization mistakes. Keep the original meaning, tone, style, language "
+                    + "and line breaks. Do not add, remove or rephrase content.";
+        } else if (lower.startsWith("style:")) {
+            String style = lower.substring("style:".length());
+            if (style.contains("shorten") || style.contains("concise")) {
+                task = "Rewrite the following text to be shorter and more concise while keeping "
+                        + "the same meaning and language.";
+            } else if (style.contains("formalize") || style.contains("professional")) {
+                task = "Rewrite the following text in a professional, formal tone while keeping "
+                        + "the same meaning and language.";
+            } else if (style.contains("casualize") || style.contains("friendly")
+                    || style.contains("casual")) {
+                task = "Rewrite the following text in a casual, friendly tone while keeping "
+                        + "the same meaning and language.";
+            } else if (style.contains("emojify")) {
+                task = "Rewrite the following text and add appropriate emojis naturally while "
+                        + "keeping the same meaning and language.";
+            } else if (style.contains("elaborate") || style.contains("emotive")) {
+                task = "Rewrite the following text to be more elaborate, expressive and emotive "
+                        + "while keeping the same meaning and language.";
+            } else if (style.contains("rephrase")) {
+                task = "Rephrase the following text with different wording while keeping the "
+                        + "same meaning, tone and language.";
+            } else {
+                task = "Rewrite the following text as requested while keeping the same meaning "
+                        + "and language.";
+            }
+        } else {
+            task = "You are helping the user write or edit text. Follow the instruction in the "
+                    + "text below and return only the resulting text.";
+        }
+        StringBuilder builder = new StringBuilder();
+        builder.append(task);
+        if (instruction != null && !instruction.trim().isEmpty()) {
+            builder.append("\nAdditional instruction: ").append(instruction.trim());
+        }
+        builder.append("\n\nText:\n").append(text);
+        return builder.toString();
+    }
+
+    private static String chatCompletion(String endpoint, String apiKey, String model,
+            String systemPrompt, String userPrompt, String mode) throws Exception {
+        String payload = buildPayload(model, systemPrompt, userPrompt, mode, true);
+        HttpResponse response = postJson(endpoint, apiKey, payload);
+        if (response.code == HttpURLConnection.HTTP_BAD_REQUEST
+                && response.body != null && response.body.contains("chat_template_kwargs")) {
+            payload = buildPayload(model, systemPrompt, userPrompt, mode, false);
+            response = postJson(endpoint, apiKey, payload);
+        }
+        if (response.code < 200 || response.code >= 300) {
+            throw new IllegalStateException("HTTP " + response.code + " " + truncate(response.body, 300));
+        }
+        JSONObject json = new JSONObject(response.body);
+        JSONArray choices = json.optJSONArray("choices");
+        if (choices == null || choices.length() == 0) {
+            throw new IllegalStateException("no choices in response: " + truncate(response.body, 200));
+        }
+        JSONObject choice = choices.optJSONObject(0);
+        if (choice == null) {
+            throw new IllegalStateException("empty choice in response");
+        }
+        JSONObject message = choice.optJSONObject("message");
+        String content = message == null ? null : message.optString("content", null);
+        if (content == null) {
+            content = choice.optString("text", "");
+        }
+        return content == null ? "" : content;
+    }
+
+    private static String buildPayload(String model, String systemPrompt, String userPrompt,
+            String mode, boolean includeThinkingHint) throws Exception {
+        JSONObjectCompat root = new JSONObjectCompat();
+        root.put("model", model);
+        JSONArray messages = new JSONArray();
+        JSONObject system = new JSONObject();
+        system.put("role", "system");
+        system.put("content", systemPrompt);
+        messages.put(system);
+        JSONObject user = new JSONObject();
+        user.put("role", "user");
+        user.put("content", userPrompt);
+        messages.put(user);
+        root.put("messages", messages);
+        root.put("stream", false);
+        root.put("max_tokens", 2048);
+        root.put("temperature", "proofread".equalsIgnoreCase(mode) ? 0.1 : 0.4);
+        if (includeThinkingHint) {
+            JSONObject templateKwargs = new JSONObject();
+            templateKwargs.put("enable_thinking", false);
+            root.put("chat_template_kwargs", templateKwargs);
+        }
+        return root.toString();
+    }
+
+    /** Tiny wrapper so we do not depend on a specific JSONObject.put chaining API. */
+    private static final class JSONObjectCompat {
+        private final JSONObject object = new JSONObject();
+
+        void put(String key, Object value) throws Exception {
+            object.put(key, value);
+        }
+
+        @Override
+        public String toString() {
+            return object.toString();
+        }
+    }
+
+    private static final class HttpResponse {
+        final int code;
+        final String body;
+
+        HttpResponse(int code, String body) {
+            this.code = code;
+            this.body = body;
+        }
+    }
+
+    private static HttpResponse postJson(String endpoint, String apiKey, String payload)
+            throws Exception {
+        HttpURLConnection connection = null;
+        try {
+            URL url = new URL(endpoint);
+            connection = (HttpURLConnection) url.openConnection();
+            connection.setRequestMethod("POST");
+            connection.setDoOutput(true);
+            connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            connection.setReadTimeout(READ_TIMEOUT_MS);
+            connection.setUseCaches(false);
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            connection.setRequestProperty("Accept", "application/json");
+            if (apiKey != null && !apiKey.isEmpty()) {
+                connection.setRequestProperty("Authorization", "Bearer " + apiKey);
+            }
+            byte[] bytes = payload.getBytes(StandardCharsets.UTF_8);
+            connection.setFixedLengthStreamingMode(bytes.length);
+            OutputStream outputStream = connection.getOutputStream();
+            try {
+                outputStream.write(bytes);
+                outputStream.flush();
+            } finally {
+                outputStream.close();
+            }
+            int code = connection.getResponseCode();
+            String body;
+            if (code >= 200 && code < 300) {
+                body = readAll(connection.getInputStream());
+            } else {
+                body = safeErrorBody(connection);
+            }
+            return new HttpResponse(code, body);
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    private static String safeErrorBody(HttpURLConnection connection) {
+        try {
+            InputStream errorStream = connection.getErrorStream();
+            return errorStream == null ? "" : truncate(readAll(errorStream), 500);
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static String readAll(InputStream inputStream) throws Exception {
+        StringBuilder builder = new StringBuilder();
+        BufferedReader reader = new BufferedReader(
+                new InputStreamReader(inputStream, StandardCharsets.UTF_8));
+        try {
+            char[] buffer = new char[4096];
+            int read;
+            while ((read = reader.read(buffer)) != -1) {
+                builder.append(buffer, 0, read);
+            }
+        } finally {
+            reader.close();
+        }
+        return builder.toString();
+    }
+
+    private static String cleanOutput(String content) {
+        if (content == null) {
+            return "";
+        }
+        String value = content.trim();
+        if (value.startsWith("```") && value.endsWith("```") && value.length() > 6) {
+            int firstNewline = value.indexOf('\n');
+            if (firstNewline > 0) {
+                value = value.substring(firstNewline + 1, value.length() - 3).trim();
+            }
+        }
+        return value;
+    }
+
+    private static String truncate(String value, int max) {
+        if (value == null) {
+            return "";
+        }
+        return value.length() <= max ? value : value.substring(0, max) + "...";
+    }
+
+    // ---------------------------------------------------------------------
+    // Gboard result list construction (reflection over obfuscated classes)
+    // ---------------------------------------------------------------------
+
+    private static Object buildSuccessCandidate(Object styleEnum, String text, String mode, int index) {
+        try {
+            Class<?> ovxClass = Class.forName("ovx");
+            Object builder = ovxClass.getMethod("a").invoke(null);
+            Class<?> ovvClass = Class.forName("ovv");
+            ovvClass.getMethod("i", String.class).invoke(builder, text);
+            ovvClass.getMethod("d", int.class).invoke(builder, Integer.valueOf(index));
+            ovvClass.getMethod("g", double.class).invoke(builder, Double.valueOf(1.0d));
+            ovvClass.getMethod("h", String.class).invoke(builder, "local");
+            ovvClass.getMethod("f", String.class).invoke(builder, "local");
+            ovvClass.getMethod("e", boolean.class).invoke(builder, Boolean.FALSE);
+
+            Class<?> ovyClass = Class.forName("ovy");
+            Object noError = enumConstant(ovyClass, "NO_ERROR");
+            ovvClass.getMethod("c", ovyClass).invoke(builder, noError);
+
+            Class<?> ovtClass = Class.forName("ovt");
+            Field imageServer = ovtClass.getDeclaredField("b");
+            imageServer.setAccessible(true);
+            ovvClass.getMethod("b", ovtClass).invoke(builder, imageServer.get(null));
+
+            Class<?> otxClass = Class.forName("otx");
+            Field citation = otxClass.getDeclaredField("a");
+            citation.setAccessible(true);
+            ovvClass.getMethod("j", otxClass).invoke(builder, citation.get(null));
+
+            Object typeOptional = buildOptional(resolveStyleEnum(styleEnum, mode));
+            Class<?> optionalClass = Class.forName("j$.util.Optional");
+            ovvClass.getMethod("k", optionalClass).invoke(builder, typeOptional);
+
+            return ovvClass.getMethod("a").invoke(builder);
+        } catch (Throwable throwable) {
+            logError("failed to build success result", throwable);
+            return buildErrorCandidate(styleEnum, "OTHER", mode, index);
+        }
+    }
+
+    private static Object buildErrorCandidate(Object styleEnum, String errorName, String mode, int index) {
+        try {
+            Class<?> ovxClass = Class.forName("ovx");
+            Object builder = ovxClass.getMethod("r").invoke(null);
+            Class<?> ovyClass = Class.forName("ovy");
+            Object error = enumConstant(ovyClass, errorName);
+            Class<?> ovvClass = Class.forName("ovv");
+            ovvClass.getMethod("c", ovyClass).invoke(builder, error);
+            ovvClass.getMethod("d", int.class).invoke(builder, Integer.valueOf(index));
+            Object typeOptional = buildOptional(resolveStyleEnum(styleEnum, mode));
+            Class<?> optionalClass = Class.forName("j$.util.Optional");
+            ovvClass.getMethod("k", optionalClass).invoke(builder, typeOptional);
+            return ovvClass.getMethod("a").invoke(builder);
+        } catch (Throwable throwable) {
+            logError("failed to build error result", throwable);
+            return null;
+        }
+    }
+
+    private static Object resolveStyleEnum(Object styleEnum, String mode) {
+        try {
+            if (styleEnum != null) {
+                return styleEnum;
+            }
+            Class<?> ovwClass = Class.forName("ovw");
+            String lower = mode == null ? "" : mode.toLowerCase(Locale.US);
+            String constant = "PROOFREAD";
+            if (lower.startsWith("style:")) {
+                String style = lower.substring("style:".length());
+                if (style.contains("shorten") || style.contains("concise")) {
+                    constant = "TEXT_STYLE_SHORTEN";
+                } else if (style.contains("formalize") || style.contains("professional")) {
+                    constant = "TEXT_STYLE_FORMALIZE";
+                } else if (style.contains("casualize") || style.contains("friendly")
+                        || style.contains("casual")) {
+                    constant = "TEXT_STYLE_CASUALIZE";
+                } else if (style.contains("emojify")) {
+                    constant = "TEXT_STYLE_EMOJIFY";
+                } else if (style.contains("elaborate") || style.contains("emotive")) {
+                    constant = "TEXT_STYLE_ELABORATE";
+                } else if (style.contains("rephrase")) {
+                    constant = "TEXT_STYLE_REPHRASE";
+                }
+            } else if ("prompt".equals(lower)) {
+                constant = "PROMPT";
+            }
+            return enumConstant(ovwClass, constant);
+        } catch (Throwable throwable) {
+            return styleEnum;
+        }
+    }
+
+    private static Object enumConstant(Class<?> enumClass, String name) throws Exception {
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        Object value = Enum.valueOf((Class<? extends Enum>) enumClass, name);
+        return value;
+    }
+
+    private static Object buildOptional(Object value) throws Exception {
+        Class<?> optionalClass = Class.forName("j$.util.Optional");
+        if (value == null) {
+            return optionalClass.getMethod("empty").invoke(null);
+        }
+        return optionalClass.getMethod("ofNullable", Object.class).invoke(null, value);
+    }
+
+    private static Object wrapSingleCandidate(Object ovx) {
+        try {
+            Class<?> wyzClass = Class.forName("wyz");
+            return wyzClass.getMethod("q", Object.class).invoke(null, ovx);
+        } catch (Throwable throwable) {
+            logError("failed to wrap single result", throwable);
+            return null;
+        }
+    }
+
+    private static Object wrapCandidates(Collection<?> candidates) {
+        try {
+            Class<?> wyzClass = Class.forName("wyz");
+            return wyzClass.getMethod("n", Collection.class).invoke(null, candidates);
+        } catch (Throwable throwable) {
+            logError("failed to wrap result candidates", throwable);
+            return null;
+        }
+    }
+
+    private static Object wrapFuture(final CompletableFuture<Object> future) {
+        try {
+            Class<?> ycdClass = Class.forName("ycd");
+            return Proxy.newProxyInstance(ycdClass.getClassLoader(), new Class<?>[]{ycdClass},
+                    new InvocationHandler() {
+                        @Override
+                        public Object invoke(Object proxy, Method method, Object[] args)
+                                throws Throwable {
+                            String name = method.getName();
+                            if ("b".equals(name) && args != null && args.length == 2
+                                    && args[0] instanceof Runnable && args[1] instanceof Executor) {
+                                final Runnable runnable = (Runnable) args[0];
+                                final Executor executor = (Executor) args[1];
+                                future.whenComplete((value, throwable) -> {
+                                    try {
+                                        executor.execute(runnable);
+                                    } catch (Throwable ignored) {
+                                    }
+                                });
+                                return null;
+                            }
+                            if ("isDone".equals(name)) {
+                                return Boolean.valueOf(future.isDone());
+                            }
+                            if ("isCancelled".equals(name)) {
+                                return Boolean.valueOf(future.isCancelled());
+                            }
+                            if ("cancel".equals(name) && args != null && args.length == 1) {
+                                return Boolean.valueOf(future.cancel(Boolean.TRUE.equals(args[0])));
+                            }
+                            if ("get".equals(name)) {
+                                if (args == null || args.length == 0) {
+                                    return future.get();
+                                }
+                                if (args.length == 2) {
+                                    return future.get(((Long) args[0]).longValue(),
+                                            (TimeUnit) args[1]);
+                                }
+                            }
+                            if ("toString".equals(name)) {
+                                return "PixelBoardLocalLlmFuture[" + future + "]";
+                            }
+                            if ("hashCode".equals(name)) {
+                                return Integer.valueOf(System.identityHashCode(proxy));
+                            }
+                            if ("equals".equals(name) && args != null && args.length == 1) {
+                                return Boolean.valueOf(proxy == args[0]);
+                            }
+                            return null;
+                        }
+                    });
+        } catch (Throwable throwable) {
+            logError("failed to wrap ycd future", throwable);
+            return null;
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Logging
+    // ---------------------------------------------------------------------
+
+    private static void log(String message) {
+        if (LOG_COUNT.incrementAndGet() <= 80) {
+            try {
+                Log.i(TAG, LOG_PREFIX + message);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static void logError(String message, Throwable throwable) {
+        if (ERROR_LOG_COUNT.incrementAndGet() <= 80) {
+            try {
+                if (throwable == null) {
+                    Log.w(TAG, LOG_PREFIX + message);
+                } else {
+                    Log.w(TAG, LOG_PREFIX + message + ": " + throwable, throwable);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+}

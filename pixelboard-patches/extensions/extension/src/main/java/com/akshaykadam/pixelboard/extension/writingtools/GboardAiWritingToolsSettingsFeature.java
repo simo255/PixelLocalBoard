@@ -9,9 +9,14 @@ package com.akshaykadam.pixelboard.extension.writingtools;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
+import java.net.MalformedURLException;
+import java.net.URL;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -39,6 +44,26 @@ public final class GboardAiWritingToolsSettingsFeature
     private final String allKeyboardsTitle;
     private final String allKeyboardsSummary;
     private final String sectionBehavior;
+    private final String sectionLocalLlm;
+    private final String localLlmEnabledTitle;
+    private final String localLlmEnabledSummary;
+    private final String localLlmEndpointTitle;
+    private final String localLlmEndpointAutoSummary;
+    private final String localLlmEndpointDialogTitle;
+    private final String localLlmEndpointHint;
+    private final String localLlmModelTitle;
+    private final String localLlmModelAutoSummary;
+    private final String localLlmModelDialogTitle;
+    private final String localLlmModelHint;
+    private final String localLlmApiKeyTitle;
+    private final String localLlmApiKeyUnsetSummary;
+    private final String localLlmApiKeySetSummary;
+    private final String localLlmApiKeyDialogTitle;
+    private final String localLlmApiKeyHint;
+    private final String localLlmTestTitle;
+    private final String localLlmTestSummary;
+    private final String localLlmTestTesting;
+    private final String localLlmInvalidUrl;
 
     public GboardAiWritingToolsSettingsFeature(Context context) {
         headerBadge = GboardSettingsText.get(context, R.string.gboard_patches_header_badge);
@@ -62,6 +87,46 @@ public final class GboardAiWritingToolsSettingsFeature
                 R.string.gboard_patches_ai_writing_tools_all_keyboards_summary);
         sectionBehavior = GboardSettingsText.get(context,
                 R.string.gboard_patches_ai_writing_tools_section_behavior);
+        sectionLocalLlm = GboardSettingsText.get(context,
+                R.string.gboard_patches_ai_writing_tools_section_local_llm);
+        localLlmEnabledTitle = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_enabled_title);
+        localLlmEnabledSummary = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_enabled_summary);
+        localLlmEndpointTitle = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_endpoint_title);
+        localLlmEndpointAutoSummary = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_endpoint_summary_auto);
+        localLlmEndpointDialogTitle = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_endpoint_dialog_title);
+        localLlmEndpointHint = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_endpoint_hint);
+        localLlmModelTitle = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_model_title);
+        localLlmModelAutoSummary = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_model_summary_auto);
+        localLlmModelDialogTitle = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_model_dialog_title);
+        localLlmModelHint = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_model_hint);
+        localLlmApiKeyTitle = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_api_key_title);
+        localLlmApiKeyUnsetSummary = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_api_key_summary_unset);
+        localLlmApiKeySetSummary = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_api_key_summary_set);
+        localLlmApiKeyDialogTitle = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_api_key_dialog_title);
+        localLlmApiKeyHint = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_api_key_hint);
+        localLlmTestTitle = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_test_title);
+        localLlmTestSummary = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_test_summary);
+        localLlmTestTesting = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_test_testing);
+        localLlmInvalidUrl = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_invalid_url);
     }
 
     @Override
@@ -116,6 +181,8 @@ public final class GboardAiWritingToolsSettingsFeature
             if (GboardAiWritingToolsDeviceSupport.isSupportedDevice()) {
                 behaviorRows.add(buildBackendRow(host, preferences, enabled));
             }
+            List<GboardPatchesSettingsContract.Row> localLlmRows =
+                    buildLocalLlmRows(host, preferences, enabled);
 
             return new GboardPatchesSettingsContract.Screen(
                     entryTitle,
@@ -123,15 +190,107 @@ public final class GboardAiWritingToolsSettingsFeature
                     entryTitle,
                     headerSummary,
                     Collections.emptyList(),
-                    Collections.singletonList(new GboardPatchesSettingsContract.Section(
-                            sectionBehavior,
-                            behaviorRows)),
+                    Arrays.asList(
+                            new GboardPatchesSettingsContract.Section(
+                                    sectionBehavior,
+                                    behaviorRows),
+                            new GboardPatchesSettingsContract.Section(
+                                    sectionLocalLlm,
+                                    localLlmRows)),
                     GboardPatchesSettingsContract.RefreshPolicy.none(),
                     GboardPatchesSettingsContract.PanelStyle.FLAT);
         } catch (Throwable throwable) {
             Log.w(TAG, "Failed to render AI Writing Tools settings screen", throwable);
             return buildErrorScreen();
         }
+    }
+
+    private List<GboardPatchesSettingsContract.Row> buildLocalLlmRows(
+            GboardPatchesSettingsContract.FeatureHost host, SharedPreferences preferences,
+            boolean enabled) {
+        final Context context = host.getContext();
+        List<GboardPatchesSettingsContract.Row> rows =
+                new ArrayList<GboardPatchesSettingsContract.Row>();
+        boolean localEnabled = GboardLocalLlmRuntime.isEnabled(preferences);
+        rows.add(new GboardPatchesSettingsContract.ToggleRow(
+                localLlmEnabledTitle,
+                localLlmEnabledSummary,
+                enabled,
+                localEnabled,
+                value -> GboardLocalLlmRuntime.setEnabled(context, value)));
+
+        final String endpoint = GboardLocalLlmRuntime.readEndpoint(preferences);
+        rows.add(new GboardPatchesSettingsContract.CommandRow(
+                localLlmEndpointTitle,
+                endpoint.isEmpty() ? localLlmEndpointAutoSummary : endpoint,
+                enabled,
+                () -> GboardPatchesSettingsContract.showTextInputDialog(
+                        host,
+                        localLlmEndpointDialogTitle,
+                        localLlmEndpointHint,
+                        endpoint,
+                        value -> {
+                            String trimmed = value == null ? "" : value.trim();
+                            if (!trimmed.isEmpty()) {
+                                validateEndpoint(trimmed);
+                            }
+                            GboardLocalLlmRuntime.setEndpoint(context, trimmed);
+                        })));
+
+        final String model = GboardLocalLlmRuntime.readModel(preferences);
+        rows.add(new GboardPatchesSettingsContract.CommandRow(
+                localLlmModelTitle,
+                model.isEmpty() ? localLlmModelAutoSummary : model,
+                enabled,
+                () -> GboardPatchesSettingsContract.showTextInputDialog(
+                        host,
+                        localLlmModelDialogTitle,
+                        localLlmModelHint,
+                        model,
+                        value -> GboardLocalLlmRuntime.setModel(context, value))));
+
+        final String apiKey = GboardLocalLlmRuntime.readApiKey(preferences);
+        rows.add(new GboardPatchesSettingsContract.CommandRow(
+                localLlmApiKeyTitle,
+                apiKey.isEmpty() ? localLlmApiKeyUnsetSummary : localLlmApiKeySetSummary,
+                enabled,
+                () -> GboardPatchesSettingsContract.showTextInputDialog(
+                        host,
+                        localLlmApiKeyDialogTitle,
+                        localLlmApiKeyHint,
+                        apiKey,
+                        value -> GboardLocalLlmRuntime.setApiKey(context, value))));
+
+        rows.add(new GboardPatchesSettingsContract.CommandRow(
+                localLlmTestTitle,
+                localLlmTestSummary,
+                enabled,
+                () -> runConnectionTest(host)));
+        return rows;
+    }
+
+    private void validateEndpoint(String rawEndpoint) {
+        String normalized = GboardLocalLlmRuntime.normalizeChatUrl(rawEndpoint);
+        try {
+            URL url = new URL(normalized);
+            if (url.getHost() == null || url.getHost().isEmpty()) {
+                throw new IllegalArgumentException(localLlmInvalidUrl);
+            }
+        } catch (MalformedURLException exception) {
+            throw new IllegalArgumentException(localLlmInvalidUrl);
+        }
+    }
+
+    private void runConnectionTest(GboardPatchesSettingsContract.FeatureHost host) {
+        final Context context = host.getContext();
+        final Handler mainHandler = new Handler(Looper.getMainLooper());
+        GboardPatchesSettingsContract.showMessage(host, localLlmTestTesting);
+        Thread thread = new Thread(() -> {
+            final String result = GboardLocalLlmRuntime.testConnection(context);
+            mainHandler.post(() -> GboardPatchesSettingsContract.showMessage(host, result));
+        }, "PixelBoardLocalLlmConnectionTest");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     private GboardPatchesSettingsContract.SelectorRow buildBackendRow(

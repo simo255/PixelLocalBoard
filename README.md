@@ -105,6 +105,28 @@ Google's **AI Writing Tools** allow you to proofread, rephrase, and adjust the t
    - **Proofread**: One-tap fix for grammar and spelling.
    - **Rewrite / Rephrase**: Adjust tone between *Professional*, *Casual*, *Concise*, and *Emotive*.
 
+## Local LLM for Writing Tools (experimental)
+
+Proofread, Rephrase and tone rewriting can be sent to a model running on the phone instead of Google. The Gboard Writing Tools UI stays the same; only the backend is replaced.
+
+### Requirements
+- A model app on the phone that exposes an OpenAI-compatible HTTP server on `127.0.0.1` with `/v1/models` and `/v1/chat/completions` (for example, PocketPal's Local API server). Keep the server running and the model loaded.
+- The patched PixelBoard APK built from this fork (the feature is compiled into the extension and enabled by the new patch).
+
+### Setup
+1. Open **★ Advanced settings > AI Writing Tools** in PixelBoard settings.
+2. In the **Local LLM** section, turn on **Use local LLM**.
+3. Set **Server URL** to the address shown by your model app (for example `http://127.0.0.1:8080` or `http://127.0.0.1:11434`), then tap **Test connection**.
+4. Leave **Model** empty to use the first model reported by `/v1/models`, or enter the exact model id. An **API key** is optional.
+5. Type in any app, open Writing Tools, and choose Proofread or a tone (Professional, Casual, Concise, Emotive, ...).
+
+### Notes
+- When **Use local LLM** is off, requests use the stock Google path.
+- Keep **AI Processing Backend** set to `GBOARD_SERVER` (the default); the local bridge replaces Gboard's server GenAI client. On-device AICore/Astrea backends bypass it.
+- The server must accept plain HTTP on localhost; the patch enables cleartext traffic for the patched app. Do not expose the server to untrusted networks; set an API key if your server supports it.
+- Only Proofread and Rephrase/tone requests are rerouted. Gboard's generic prompt-template call is left on the stock path.
+- Android may stop background apps; if requests fail, make sure the model app is still running and exempt it from battery optimization.
+
 ---
 
 ## ⚙️ Advanced Settings Screen

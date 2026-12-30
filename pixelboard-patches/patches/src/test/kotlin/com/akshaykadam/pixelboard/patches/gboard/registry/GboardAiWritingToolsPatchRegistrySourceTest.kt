@@ -9,6 +9,8 @@ import com.akshaykadam.pixelboard.patches.gboard.features.writingtools.gboardAiW
 import com.akshaykadam.pixelboard.patches.gboard.features.writingtools.gboardAiWritingTools1883HandlerTagPatch
 import com.akshaykadam.pixelboard.patches.gboard.features.writingtools.gboardAiWritingToolsFeatureMarkerPatch
 import com.akshaykadam.pixelboard.patches.gboard.features.writingtools.gboardAiWritingToolsFlagValuePatch
+import com.akshaykadam.pixelboard.patches.gboard.features.writingtools.gboardLocalLlmBytecodePatch
+import com.akshaykadam.pixelboard.patches.gboard.features.writingtools.gboardLocalLlmManifestPatch
 import com.akshaykadam.pixelboard.patches.gboard.shared.gboardPatchesSettingsPatch
 import com.akshaykadam.pixelboard.patches.gboard.shared.generated.GboardTargetAdmission
 import java.nio.charset.StandardCharsets
@@ -74,6 +76,8 @@ class GboardAiWritingToolsPatchRegistrySourceTest {
                 gboardAiWritingTools1803GenAiRefreshPatch,
                 gboardAiWritingTools1803SmartEditInitPatch,
                 gboardAiWritingTools1883HandlerTagPatch,
+                gboardLocalLlmBytecodePatch,
+                gboardLocalLlmManifestPatch,
             ),
             gboardAiWritingToolsPatch.dependencies.toList(),
         )

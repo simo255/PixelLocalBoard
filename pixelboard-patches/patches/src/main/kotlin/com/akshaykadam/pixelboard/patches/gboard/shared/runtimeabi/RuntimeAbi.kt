@@ -82,6 +82,9 @@ internal enum class RuntimeCallId(internal val encodedAbi: String) {
     CUSTOM_THEME_ON_BIND_CARD("Lcom/akshaykadam/pixelboard/extension/themes/GboardCustomThemeRuntime;->onBindAddOrImportCard(Ljava/lang/Object;Landroid/view/View;)V"),
     CUSTOM_THEME_ON_IMPORT_CLICKED("Lcom/akshaykadam/pixelboard/extension/themes/GboardCustomThemeRuntime;->onImportTileClicked(Ljava/lang/Object;Ljava/lang/Object;)Z"),
     CUSTOM_THEME_SYNC_SECTION("Lcom/akshaykadam/pixelboard/extension/themes/GboardCustomThemeRuntime;->syncCustomThemeSection(Landroid/content/Context;Ljava/lang/Object;)V"),
+    LOCAL_LLM_RUNTIME_IS_ENABLED("Lcom/akshaykadam/pixelboard/extension/writingtools/GboardLocalLlmRuntime;->isEnabled(Landroid/content/Context;)Z"),
+    LOCAL_LLM_RUNTIME_PROOFREAD("Lcom/akshaykadam/pixelboard/extension/writingtools/GboardLocalLlmRuntime;->proofread(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Landroid/view/inputmethod/EditorInfo;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"),
+    LOCAL_LLM_RUNTIME_STYLIZE("Lcom/akshaykadam/pixelboard/extension/writingtools/GboardLocalLlmRuntime;->stylize(Ljava/lang/String;Ljava/lang/Object;Landroid/view/inputmethod/EditorInfo;Ljava/lang/Object;Landroid/content/Context;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"),
 }
 
 internal data class RuntimeAbi(

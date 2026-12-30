@@ -31,6 +31,8 @@ import com.akshaykadam.pixelboard.patches.gboard.features.writingtools.gboardAiW
 import com.akshaykadam.pixelboard.patches.gboard.features.writingtools.gboardAiWritingTools1803SmartEditInitPatch
 import com.akshaykadam.pixelboard.patches.gboard.features.writingtools.gboardAiWritingTools1883HandlerTagPatch
 import com.akshaykadam.pixelboard.patches.gboard.features.writingtools.gboardAiWritingToolsFlagValuePatch
+import com.akshaykadam.pixelboard.patches.gboard.features.writingtools.gboardLocalLlmBytecodePatch
+import com.akshaykadam.pixelboard.patches.gboard.features.writingtools.gboardLocalLlmManifestPatch
 import com.akshaykadam.pixelboard.patches.gboard.shared.gboardPatchesSettingsPatch
 import com.akshaykadam.pixelboard.patches.gboard.shared.generated.GboardTargetAdmission
 import com.akshaykadam.pixelboard.patches.shared.Constants.COMPATIBILITY_GBOARD
@@ -87,6 +89,8 @@ val gboardAiWritingToolsPatch = gboardPublicResourcePatch(
         gboardAiWritingTools1803GenAiRefreshPatch,
         gboardAiWritingTools1803SmartEditInitPatch,
         gboardAiWritingTools1883HandlerTagPatch,
+        gboardLocalLlmBytecodePatch,
+        gboardLocalLlmManifestPatch,
     )
 }
 

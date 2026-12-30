@@ -647,6 +647,85 @@
         <translation locale="en">Behavior</translation>
         <translation locale="ar">السلوك</translation>
     </string>
+    <string name="gboard_patches_ai_writing_tools_section_local_llm">
+        <translation locale="en">Local LLM</translation>
+        <translation locale="fr">LLM local</translation>
+    </string>
+    <string name="gboard_patches_local_llm_enabled_title">
+        <translation locale="en">Use local LLM</translation>
+        <translation locale="fr">Utiliser un LLM local</translation>
+    </string>
+    <string name="gboard_patches_local_llm_enabled_summary">
+        <translation locale="en">Send Proofread, Rephrase and tone requests to a local OpenAI-compatible server on this device instead of Google.</translation>
+        <translation locale="fr">Envoyer les demandes de relecture, reformulation et ton à un serveur local compatible OpenAI sur cet appareil au lieu de Google.</translation>
+    </string>
+    <string name="gboard_patches_local_llm_endpoint_title">
+        <translation locale="en">Server URL</translation>
+        <translation locale="fr">URL du serveur</translation>
+    </string>
+    <string name="gboard_patches_local_llm_endpoint_summary_auto">
+        <translation locale="en">Auto-detect local server (tap to set URL)</translation>
+        <translation locale="fr">Détection automatique du serveur local (touchez pour définir l\'URL)</translation>
+    </string>
+    <string name="gboard_patches_local_llm_endpoint_dialog_title">
+        <translation locale="en">Local server URL</translation>
+        <translation locale="fr">URL du serveur local</translation>
+    </string>
+    <string name="gboard_patches_local_llm_endpoint_hint">
+        <translation locale="en">http://127.0.0.1:8080/v1/chat/completions</translation>
+    </string>
+    <string name="gboard_patches_local_llm_model_title">
+        <translation locale="en">Model</translation>
+        <translation locale="fr">Modèle</translation>
+    </string>
+    <string name="gboard_patches_local_llm_model_summary_auto">
+        <translation locale="en">Auto-detect from server (tap to set model)</translation>
+        <translation locale="fr">Détection automatique depuis le serveur (touchez pour définir le modèle)</translation>
+    </string>
+    <string name="gboard_patches_local_llm_model_dialog_title">
+        <translation locale="en">Model name</translation>
+        <translation locale="fr">Nom du modèle</translation>
+    </string>
+    <string name="gboard_patches_local_llm_model_hint">
+        <translation locale="en">Leave empty to use the first model reported by the server</translation>
+        <translation locale="fr">Laissez vide pour utiliser le premier modèle signalé par le serveur</translation>
+    </string>
+    <string name="gboard_patches_local_llm_api_key_title">
+        <translation locale="en">API key (optional)</translation>
+        <translation locale="fr">Clé API (facultative)</translation>
+    </string>
+    <string name="gboard_patches_local_llm_api_key_summary_unset">
+        <translation locale="en">Not set (tap to set)</translation>
+        <translation locale="fr">Non définie (touchez pour définir)</translation>
+    </string>
+    <string name="gboard_patches_local_llm_api_key_summary_set">
+        <translation locale="en">•••••••• (tap to change)</translation>
+        <translation locale="fr">•••••••• (touchez pour modifier)</translation>
+    </string>
+    <string name="gboard_patches_local_llm_api_key_dialog_title">
+        <translation locale="en">API key</translation>
+        <translation locale="fr">Clé API</translation>
+    </string>
+    <string name="gboard_patches_local_llm_api_key_hint">
+        <translation locale="en">Leave empty for servers without authentication</translation>
+        <translation locale="fr">Laissez vide pour les serveurs sans authentification</translation>
+    </string>
+    <string name="gboard_patches_local_llm_test_title">
+        <translation locale="en">Test connection</translation>
+        <translation locale="fr">Tester la connexion</translation>
+    </string>
+    <string name="gboard_patches_local_llm_test_summary">
+        <translation locale="en">Check that the local server answers (runs in the background).</translation>
+        <translation locale="fr">Vérifier que le serveur local répond (exécuté en arrière-plan).</translation>
+    </string>
+    <string name="gboard_patches_local_llm_test_testing">
+        <translation locale="en">Testing local LLM server…</translation>
+        <translation locale="fr">Test du serveur LLM local…</translation>
+    </string>
+    <string name="gboard_patches_local_llm_invalid_url">
+        <translation locale="en">Enter a valid http(s) URL</translation>
+        <translation locale="fr">Saisissez une URL http(s) valide</translation>
+    </string>
     <string name="gboard_patches_advanced_voice_title">
         <translation locale="en">Advanced Voice Typing</translation>
         <translation locale="ar">الكتابة الصوتية المتقدمة</translation>
