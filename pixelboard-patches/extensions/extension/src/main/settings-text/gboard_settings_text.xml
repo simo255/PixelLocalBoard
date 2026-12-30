@@ -746,6 +746,14 @@
         <translation locale="en">One-time download; runs fully on-device after that.</translation>
         <translation locale="fr">Téléchargement unique ; fonctionne ensuite entièrement sur l\'appareil.</translation>
     </string>
+    <string name="gboard_patches_local_llm_download_recommended_title">
+        <translation locale="en">Download Gemma 3 1B IT (~806 MB, recommended for French)</translation>
+        <translation locale="fr">Télécharger Gemma 3 1B IT (~806 Mo, recommandé pour le français)</translation>
+    </string>
+    <string name="gboard_patches_local_llm_download_recommended_summary">
+        <translation locale="en">Better French corrections than the 350M model. One-time download; runs fully on-device after that.</translation>
+        <translation locale="fr">Meilleures corrections en français que le modèle 350M. Téléchargement unique ; fonctionne ensuite entièrement sur l\'appareil.</translation>
+    </string>
     <string name="gboard_patches_local_llm_downloading">
         <translation locale="en">Downloading model…</translation>
         <translation locale="fr">Téléchargement du modèle…</translation>

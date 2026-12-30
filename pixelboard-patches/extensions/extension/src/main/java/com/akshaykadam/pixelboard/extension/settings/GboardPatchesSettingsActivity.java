@@ -3221,7 +3221,7 @@ public final class GboardPatchesSettingsActivity extends Activity
         }
     }
 
-    private void runLocalLlmModelDownload() {
+    private void runLocalLlmModelDownload(boolean recommended) {
         GboardPatchesSettingsContract.showMessage(this,
                 GboardSettingsText.get(this, R.string.gboard_patches_local_llm_downloading));
         if (GboardLocalLlmRuntime.isModelDownloadRunning()) {
@@ -3229,7 +3229,9 @@ public final class GboardPatchesSettingsActivity extends Activity
         }
         Thread thread = new Thread(() -> {
             try {
-                String path = GboardLocalLlmRuntime.downloadDefaultModel(this);
+                String path = recommended
+                        ? GboardLocalLlmRuntime.downloadRecommendedModel(this)
+                        : GboardLocalLlmRuntime.downloadDefaultModel(this);
                 GboardLocalLlmRuntime.setModelPath(this, path);
                 final String name = new File(path).getName();
                 runOnUiThread(() -> {
@@ -3390,10 +3392,17 @@ public final class GboardPatchesSettingsActivity extends Activity
                             renderCurrentScreenSafely();
                         })));
         localLlmRows.add(new GboardPatchesSettingsContract.CommandRow(
+                GboardSettingsText.get(context,
+                        R.string.gboard_patches_local_llm_download_recommended_title),
+                GboardSettingsText.get(context,
+                        R.string.gboard_patches_local_llm_download_recommended_summary),
+                aiWritingToolsEnabled,
+                () -> runLocalLlmModelDownload(true)));
+        localLlmRows.add(new GboardPatchesSettingsContract.CommandRow(
                 GboardSettingsText.get(context, R.string.gboard_patches_local_llm_download_title),
                 GboardSettingsText.get(context, R.string.gboard_patches_local_llm_download_summary),
                 aiWritingToolsEnabled,
-                () -> runLocalLlmModelDownload()));
+                () -> runLocalLlmModelDownload(false)));
         localLlmRows.add(new GboardPatchesSettingsContract.CommandRow(
                 GboardSettingsText.get(context, R.string.gboard_patches_local_llm_test_title),
                 GboardSettingsText.get(context, R.string.gboard_patches_local_llm_test_summary),

@@ -36,6 +36,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 
 /**
  * Local LLM bridge for Gboard AI Writing Tools.
@@ -62,11 +63,19 @@ public final class GboardLocalLlmRuntime {
     public static final String DEFAULT_MODEL_URL =
             "https://huggingface.co/LiquidAI/LFM2.5-350M-GGUF/resolve/main/"
                     + DEFAULT_MODEL_FILE_NAME + "?download=true";
+    public static final String RECOMMENDED_MODEL_FILE_NAME = "gemma-3-1b-it-Q4_K_M.gguf";
+    public static final String RECOMMENDED_MODEL_URL =
+            "https://huggingface.co/ggml-org/gemma-3-1b-it-GGUF/resolve/main/"
+                    + RECOMMENDED_MODEL_FILE_NAME + "?download=true";
 
     private static final int DIRECT_CONTEXT_SIZE = 4096;
     private static final int DIRECT_MAX_TOKENS = 768;
     private static final Object ENGINE_LOCK = new Object();
     private static final AtomicBoolean DOWNLOAD_RUNNING = new AtomicBoolean();
+    private static final Pattern FRENCH_HINT = Pattern.compile(
+            "(?i)(?:[àâäçéèêëîïôöùûüÿœæ]|\\b(?:le|la|les|des|une|est|je|tu|il|elle|nous|vous|"
+                    + "ils|elles|pas|avec|pour|dans|que|qui|sur|ce|cette|mais|très|tres|sa|ça|"
+                    + "mon|ton|son|leur|aux|du|au|et)\\b)");
     private static long engineHandle;
     private static String enginePath;
 
@@ -521,6 +530,15 @@ public final class GboardLocalLlmRuntime {
     }
 
     public static String downloadDefaultModel(Context context) throws Exception {
+        return downloadModel(context, DEFAULT_MODEL_URL, DEFAULT_MODEL_FILE_NAME);
+    }
+
+    public static String downloadRecommendedModel(Context context) throws Exception {
+        return downloadModel(context, RECOMMENDED_MODEL_URL, RECOMMENDED_MODEL_FILE_NAME);
+    }
+
+    private static String downloadModel(Context context, String url, String fileName)
+            throws Exception {
         if (!DOWNLOAD_RUNNING.compareAndSet(false, true)) {
             throw new IllegalStateException("A model download is already running");
         }
@@ -531,7 +549,7 @@ public final class GboardLocalLlmRuntime {
             if (!dir.isDirectory() && !dir.mkdirs()) {
                 throw new IllegalStateException("Cannot create model directory: " + dir);
             }
-            File target = new File(dir, DEFAULT_MODEL_FILE_NAME);
+            File target = new File(dir, fileName);
             if (target.isFile() && target.length() > 100L * 1024L * 1024L
                     && isGgufFile(target)) {
                 return target.getAbsolutePath();
@@ -539,8 +557,8 @@ public final class GboardLocalLlmRuntime {
             if (target.exists() && !target.delete()) {
                 throw new IllegalStateException("Cannot replace model: " + target);
             }
-            part = new File(dir, DEFAULT_MODEL_FILE_NAME + ".part");
-            connection = (HttpURLConnection) new URL(DEFAULT_MODEL_URL).openConnection();
+            part = new File(dir, fileName + ".part");
+            connection = (HttpURLConnection) new URL(url).openConnection();
             connection.setInstanceFollowRedirects(true);
             connection.setConnectTimeout(15000);
             connection.setReadTimeout(120000);
@@ -698,7 +716,8 @@ public final class GboardLocalLlmRuntime {
             return buildErrorCandidate(styleEnum, "NO_OR_EMPTY_RESPONSE", mode, index);
         }
         SharedPreferences preferences = preferences(context);
-        String systemPrompt = buildSystemPrompt(mode);
+        boolean french = isLikelyFrench(safeText);
+        String systemPrompt = buildSystemPrompt(mode, french);
         String content;
         String modelPath = readModelPath(preferences);
         if (!modelPath.isEmpty()) {
@@ -707,7 +726,7 @@ public final class GboardLocalLlmRuntime {
                 directText = directText.substring(0, 4000);
                 log("truncated text for local context: " + safeText.length() + " -> 4000 chars");
             }
-            String directPrompt = buildUserPrompt(mode, directText, instruction);
+            String directPrompt = buildUserPrompt(mode, directText, instruction, french);
             log("request mode=" + mode + " engine=llama.cpp chars=" + directText.length());
             try {
                 float temperature = "proofread".equalsIgnoreCase(mode) ? 0.1f : 0.4f;
@@ -726,7 +745,7 @@ public final class GboardLocalLlmRuntime {
             endpoint = normalizeChatUrl(endpoint);
             String model = resolveModel(context, endpoint);
             String apiKey = readApiKey(preferences);
-            String userPrompt = buildUserPrompt(mode, safeText, instruction);
+            String userPrompt = buildUserPrompt(mode, safeText, instruction, french);
             log("request mode=" + mode + " engine=http model=" + model + " endpoint=" + endpoint
                     + " chars=" + safeText.length());
             try {
@@ -745,7 +764,20 @@ public final class GboardLocalLlmRuntime {
         return buildSuccessCandidate(styleEnum, content, mode, index);
     }
 
-    private static String buildSystemPrompt(String mode) {
+    private static boolean isLikelyFrench(String text) {
+        return text != null && FRENCH_HINT.matcher(text).find();
+    }
+
+    private static String buildSystemPrompt(String mode, boolean french) {
+        if (french) {
+            if ("proofread".equalsIgnoreCase(mode)) {
+                return "Tu es un correcteur de français. Corrige uniquement les fautes, "
+                        + "ne reformule pas, ne traduis jamais, ne réponds jamais en anglais. "
+                        + "Retourne uniquement le texte corrigé, sans explication.";
+            }
+            return "Tu es un assistant de rédaction. Réponds uniquement avec le texte "
+                    + "transformé, en français, sans explication.";
+        }
         return "You are a writing assistant embedded in an Android keyboard. "
                 + "Follow the user's instruction exactly. "
                 + "Return ONLY the resulting text, with no explanations, no preamble, "
@@ -753,8 +785,65 @@ public final class GboardLocalLlmRuntime {
                 + "Keep the same language as the input text unless the instruction says otherwise.";
     }
 
-    private static String buildUserPrompt(String mode, String text, String instruction) {
+    private static String buildUserPrompt(String mode, String text, String instruction,
+            boolean french) {
         String lower = mode == null ? "" : mode.toLowerCase(Locale.US);
+        if (french) {
+            if ("proofread".equals(lower)) {
+                StringBuilder builder = new StringBuilder();
+                builder.append("Exemples :\n")
+                        .append("- Sa va tres bien. -> Ça va très bien.\n")
+                        .append("- Je c est pas si sa va marcher. -> Je ne sais pas si ça va marcher.\n")
+                        .append("- Les enfants joue. -> Les enfants jouent.\n")
+                        .append("- Ils sont content. -> Ils sont contents.\n\n")
+                        .append("Corrige ce texte en français : orthographe, accents, grammaire, ")
+                        .append("conjugaison, accords et homophones. Ne change pas le sens, le ton ")
+                        .append("ni le style. Réponds uniquement avec le texte corrigé.\n\nTexte :\n")
+                        .append(text);
+                if (instruction != null && !instruction.trim().isEmpty()) {
+                    builder.append("\n\nInstruction supplémentaire : ").append(instruction.trim());
+                }
+                return builder.toString();
+            }
+            if (lower.startsWith("style:")) {
+                String style = lower.substring("style:".length());
+                String task;
+                if (style.contains("shorten") || style.contains("concise")) {
+                    task = "Raccourcis ce texte en français en gardant le même sens :";
+                } else if (style.contains("formalize") || style.contains("professional")) {
+                    task = "Réécris ce texte en français dans un registre professionnel et formel, "
+                            + "en gardant le même sens :";
+                } else if (style.contains("casualize") || style.contains("friendly")
+                        || style.contains("casual")) {
+                    task = "Réécris ce texte en français dans un ton décontracté et amical, "
+                            + "en gardant le même sens :";
+                } else if (style.contains("emojify")) {
+                    task = "Réécris ce texte en français en ajoutant des emojis appropriés, "
+                            + "en gardant le même sens :";
+                } else if (style.contains("elaborate") || style.contains("emotive")) {
+                    task = "Réécris ce texte en français de façon plus développée et expressive, "
+                            + "en gardant le même sens :";
+                } else if (style.contains("rephrase")) {
+                    task = "Reformule ce texte en français avec d'autres mots, en gardant le même "
+                            + "sens et le même ton :";
+                } else {
+                    task = "Réécris ce texte en français comme demandé, en gardant le même sens :";
+                }
+                StringBuilder builder = new StringBuilder(task).append("\n\nTexte :\n").append(text);
+                if (instruction != null && !instruction.trim().isEmpty()) {
+                    builder.append("\n\nInstruction supplémentaire : ").append(instruction.trim());
+                }
+                return builder.toString();
+            }
+            StringBuilder builder = new StringBuilder()
+                    .append("Aide l'utilisateur à écrire ou modifier le texte ci-dessous. ")
+                    .append("Suis l'instruction et retourne uniquement le texte résultant.\n\nTexte :\n")
+                    .append(text);
+            if (instruction != null && !instruction.trim().isEmpty()) {
+                builder.append("\n\nInstruction supplémentaire : ").append(instruction.trim());
+            }
+            return builder.toString();
+        }
         String task;
         if ("proofread".equals(lower)) {
             task = "Proofread the following text. Fix spelling, grammar, punctuation and "

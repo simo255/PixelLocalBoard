@@ -111,12 +111,12 @@ Proofread, Rephrase and tone rewriting can run **directly inside Gboard** on a G
 
 ### Requirements
 - The patched PixelBoard APK built from this fork (arm64-v8a).
-- A GGUF model file (for example `LFM2.5-350M-Q4_K_M.gguf`, ~229 MB). You can download the default model from the settings screen, or select any GGUF file already on the phone.
+- A GGUF model file. For good French corrections use **Gemma 3 1B IT Q4_K_M** (~806 MB, recommended in the settings screen); `LFM2.5-350M-Q4_K_M.gguf` (~229 MB) is a faster/lighter fallback. You can also select any GGUF file already on the phone.
 
 ### Setup
 1. Open **PixelBoard Settings > ★ Advanced settings** (the last row of Gboard's settings), then scroll to the **Local LLM** section.
 2. Turn on **Use local LLM**.
-3. Tap **Download LFM2.5 350M (~229 MB)** once, or tap **Model file (.gguf)** and choose a GGUF file from the phone. The file is copied into PixelBoard's private storage.
+3. Tap **Download Gemma 3 1B IT (~806 MB, recommended for French)** once, or tap **Model file (.gguf)** and choose a GGUF file from the phone. The file is copied into PixelBoard's private storage.
 4. Tap **Test local model** to load it in Gboard. This can take a few seconds; the first writing-tools request also loads it.
 5. Type in any app, open Writing Tools, and choose Proofread or a tone (Professional, Casual, Concise, Emotive, ...).
 
@@ -125,7 +125,7 @@ Proofread, Rephrase and tone rewriting can run **directly inside Gboard** on a G
 - Keep **AI Processing Backend** set to `GBOARD_SERVER` (the default); the local bridge replaces Gboard's server GenAI client. On-device AICore/Astrea backends bypass it.
 - Inference runs on the phone CPU (llama.cpp, NEON, arm64-v8a). A 350M Q4 model is a good starting point; larger models use more RAM and are slower.
 - Only Proofread and Rephrase/tone requests are rerouted. Gboard's generic prompt-template call is left on the stock path.
-- The bundled native engine is llama.cpp (MIT). The default model is LFM2.5-350M (LFM Open License v1.0); check its license before redistribution.
+- The bundled native engine is llama.cpp (MIT). Gemma 3 1B IT is subject to the Gemma Terms of Use; LFM2.5-350M uses the LFM Open License v1.0. Check the model license before redistribution.
 
 ---
 

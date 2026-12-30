@@ -70,6 +70,8 @@ public final class GboardAiWritingToolsSettingsFeature
     private final String localLlmModelFileSelected;
     private final String localLlmDownloadTitle;
     private final String localLlmDownloadSummary;
+    private final String localLlmDownloadRecommendedTitle;
+    private final String localLlmDownloadRecommendedSummary;
     private final String localLlmDownloading;
     private final String localLlmDownloaded;
     private final String localLlmDownloadFailed;
@@ -147,6 +149,10 @@ public final class GboardAiWritingToolsSettingsFeature
                 R.string.gboard_patches_local_llm_download_title);
         localLlmDownloadSummary = GboardSettingsText.get(context,
                 R.string.gboard_patches_local_llm_download_summary);
+        localLlmDownloadRecommendedTitle = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_download_recommended_title);
+        localLlmDownloadRecommendedSummary = GboardSettingsText.get(context,
+                R.string.gboard_patches_local_llm_download_recommended_summary);
         localLlmDownloading = GboardSettingsText.get(context,
                 R.string.gboard_patches_local_llm_downloading);
         localLlmDownloaded = GboardSettingsText.get(context,
@@ -270,10 +276,16 @@ public final class GboardAiWritingToolsSettingsFeature
                         })));
 
         rows.add(new GboardPatchesSettingsContract.CommandRow(
+                localLlmDownloadRecommendedTitle,
+                localLlmDownloadRecommendedSummary,
+                enabled,
+                () -> runModelDownload(host, true)));
+
+        rows.add(new GboardPatchesSettingsContract.CommandRow(
                 localLlmDownloadTitle,
                 localLlmDownloadSummary,
                 enabled,
-                () -> runModelDownload(host)));
+                () -> runModelDownload(host, false)));
 
         rows.add(new GboardPatchesSettingsContract.CommandRow(
                 localLlmTestTitle,
@@ -283,7 +295,7 @@ public final class GboardAiWritingToolsSettingsFeature
         return rows;
     }
 
-    private void runModelDownload(GboardPatchesSettingsContract.FeatureHost host) {
+    private void runModelDownload(GboardPatchesSettingsContract.FeatureHost host, boolean recommended) {
         final Context context = host.getContext();
         final Handler mainHandler = new Handler(Looper.getMainLooper());
         GboardPatchesSettingsContract.showMessage(host, localLlmDownloading);
@@ -292,7 +304,9 @@ public final class GboardAiWritingToolsSettingsFeature
         }
         Thread thread = new Thread(() -> {
             try {
-                String path = GboardLocalLlmRuntime.downloadDefaultModel(context);
+                String path = recommended
+                        ? GboardLocalLlmRuntime.downloadRecommendedModel(context)
+                        : GboardLocalLlmRuntime.downloadDefaultModel(context);
                 GboardLocalLlmRuntime.setModelPath(context, path);
                 final String name = new File(path).getName();
                 mainHandler.post(() -> {
