@@ -93,13 +93,22 @@ You can also select any compatible `.gguf` file from the phone. Models are store
 - Inference runs on the phone CPU through **`net.ladenthin:llama-android:6.0.0`** (llama.cpp, arm64-v8a), with the full Jinja chat template and reasoning disabled for writing tasks.
 - The engine supports recent architectures including Qwen3.5, Gemma 4 GGUF and `Q2_0`; the settings screen includes Qwen3.5 0.8B and Ternary-Bonsai 2B.
 - **Gemma 4 E2B LiteRT-LM is not included in this release.** It needs a second runtime (`litertlm-android`) and a ~2.48 GB `.litertlm` file; the ~0.8 GB figure is its weight footprint in memory, not the download size.
-- French input is detected automatically and uses a French few-shot proofreading/style prompt. English remains the fallback.
+- French input is detected automatically by a weighted French-vs-English scorer and uses a French few-shot proofreading/style prompt; English (or a non-French device locale) remains the fallback. See [Proofread quality and language detection](#proofread-quality-and-language-detection).
 
 ### Notes
 
 - Keep **AI Processing Backend** on `GBOARD_SERVER` (the default); the local bridge intercepts Gboard's server GenAI client. On-device AICore/Astrea backends bypass it.
 - Only Proofread and Rephrase/tone requests are rerouted; Gboard's generic prompt-template call stays on the stock path.
 - First request after selecting a model includes model load time. Subsequent requests reuse the loaded model.
+
+### Proofread quality and language detection
+
+- **Language detection:** input is scored by a weighted French-vs-English scorer (French accents, French/English word weights, elisions such as `j'`, `c'`, `qu'`). When scores tie or there are no clues it falls back to the device locale: French locale → French prompt, otherwise English. Heavily misspelled French such as `sqlut comlent ca va` still routes to the French prompt.
+- **French prompt:** benchmark-winning design with explicit homophone/agreement rules (`c'est`/`s'est`/`ces`, `sa`/`ça`, `a`/`à`, `ou`/`où`), 13 targeted few-shot examples, and explicit instructions not to copy faults, not to drop words, and not to use the examples as the answer.
+- **Output validation:** `ProofreadOutputValidator` sanitizes model output before it is shown — strips code fences, surrounding quotes and labels like `Texte corrigé :`, extracts the body after lead-ins such as `Here is the corrected text:` / `Voici le texte corrigé :`, strips trailing note lines, and rejects explanation-like output (returning the original text). It never invents grammar fixes.
+- **PC benchmark** (Gemma 3 1B Q4_K_M, 28 sentences: 23 faulty French, 3 correct French, 2 English): old prompt 19/28 exact (14/23 faulty French); new prompt 23/28 exact (18/23 faulty French; 5/5 correct/English preserved).
+- **Remaining limits:** very heavy typos like `sqlut comlent ca va` still come back unchanged; `C'est livres sont à moi` may stay wrong; small local models are not dedicated grammar checkers.
+- **Emulator verification:** tested on the PC emulator (Pixel_9 x86_64, Gemma 3 1B, llama-android 6.0.0) with a test harness, which confirmed French routing for `sqlut comlent ca va` and corrections for typical sentences. A physical phone is not required for validation.
 
 ---
 
@@ -159,7 +168,7 @@ LocalPixelBoard-specific changes in this fork:
 - Package rename to `com.simo255.localpixelboard` and LocalPixelBoard / LPB branding.
 - Upgraded local engine to `net.ladenthin:llama-android:6.0.0`.
 - Added Qwen3.5 0.8B, Ternary-Bonsai 2B Q2_0 and Gemma 3 1B model downloads.
-- French language detection and French few-shot proofreading/style prompts.
+- Improved French proofread behavior: weighted French-vs-English language detection with locale fallback, a benchmark-winning French prompt with explicit homophone/agreement rules and 13 few-shot examples, and output validation that strips wrappers/lead-ins and rejects explanations.
 - New LocalPixelBoard icon and documentation.
 
 ---

@@ -29,8 +29,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -39,7 +41,6 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.regex.Pattern;
 
 /**
  * Local LLM bridge for Gboard AI Writing Tools.
@@ -83,10 +84,6 @@ public final class GboardLocalLlmRuntime {
     private static final int DIRECT_MAX_TOKENS = 768;
     private static final Object ENGINE_LOCK = new Object();
     private static final AtomicBoolean DOWNLOAD_RUNNING = new AtomicBoolean();
-    private static final Pattern FRENCH_HINT = Pattern.compile(
-            "(?i)(?:[àâäçéèêëîïôöùûüÿœæ]|\\b(?:le|la|les|des|une|est|je|tu|il|elle|nous|vous|"
-                    + "ils|elles|pas|avec|pour|dans|que|qui|sur|ce|cette|mais|très|tres|sa|ça|"
-                    + "mon|ton|son|leur|aux|du|au|et)\\b)");
     private static LlamaModel engineModel;
     private static String enginePath;
 
@@ -791,6 +788,9 @@ public final class GboardLocalLlmRuntime {
             }
         }
         content = cleanOutput(content);
+        if ("proofread".equalsIgnoreCase(mode)) {
+            content = ProofreadOutputValidator.sanitize(content, safeText);
+        }
         if (content.isEmpty()) {
             logError("empty response from local model", null);
             return buildErrorCandidate(styleEnum, "NO_OR_EMPTY_RESPONSE", mode, index);
@@ -799,16 +799,279 @@ public final class GboardLocalLlmRuntime {
         return buildSuccessCandidate(styleEnum, content, mode, index);
     }
 
-    private static boolean isLikelyFrench(String text) {
-        return text != null && FRENCH_HINT.matcher(text).find();
+    static final String LANGUAGE_FRENCH = "fr";
+    static final String LANGUAGE_ENGLISH = "en";
+
+    private static final int ACCENT_WEIGHT = 2;
+    private static final String FRENCH_ACCENT_CHARS = "éèêàçùîôûëïœæ";
+    private static final Map<String, Integer> FRENCH_ELISIONS = createFrenchElisions();
+    private static final Map<String, Integer> FRENCH_WORDS = createFrenchWords();
+    private static final Map<String, Integer> ENGLISH_WORDS = createEnglishWords();
+    private static final Map<String, Integer> ENGLISH_CONTRACTIONS =
+            createEnglishContractions();
+
+    /**
+     * Detects the likely language of {@code text}, returning {@link #LANGUAGE_FRENCH} ("fr")
+     * or {@link #LANGUAGE_ENGLISH} ("en"). Ambiguous input falls back to the device locale.
+     */
+    static String detectLanguage(String text) {
+        return detectLanguage(text, Locale.getDefault().getLanguage());
+    }
+
+    static String detectLanguage(String text, String localeLanguage) {
+        String fallback = isFrenchLocale(localeLanguage) ? LANGUAGE_FRENCH : LANGUAGE_ENGLISH;
+        if (text == null || text.trim().isEmpty()) {
+            return fallback;
+        }
+        String lower = text.toLowerCase(Locale.ROOT)
+                .replace('\u2019', '\'').replace('\u02BC', '\'');
+        int frenchScore = 0;
+        int englishScore = 0;
+        for (int i = 0; i < lower.length(); i++) {
+            if (FRENCH_ACCENT_CHARS.indexOf(lower.charAt(i)) >= 0) {
+                frenchScore += ACCENT_WEIGHT;
+            }
+        }
+        int i = 0;
+        while (i < lower.length()) {
+            char c = lower.charAt(i);
+            if (Character.isLetter(c) || c == '\'') {
+                int start = i;
+                while (i < lower.length()) {
+                    char next = lower.charAt(i);
+                    if (!Character.isLetter(next) && next != '\'') {
+                        break;
+                    }
+                    i++;
+                }
+                String token = trimApostrophes(lower.substring(start, i));
+                if (!token.isEmpty()) {
+                    frenchScore += scoreFrenchToken(token);
+                    englishScore += scoreEnglishToken(token);
+                }
+            } else {
+                i++;
+            }
+        }
+        if (frenchScore > englishScore) {
+            return LANGUAGE_FRENCH;
+        }
+        if (englishScore > frenchScore) {
+            return LANGUAGE_ENGLISH;
+        }
+        return fallback;
+    }
+
+    static boolean isLikelyFrench(String text) {
+        return LANGUAGE_FRENCH.equals(detectLanguage(text));
+    }
+
+    static boolean isLikelyFrench(String text, String localeLanguage) {
+        return LANGUAGE_FRENCH.equals(detectLanguage(text, localeLanguage));
+    }
+
+    private static boolean isFrenchLocale(String localeLanguage) {
+        if (localeLanguage == null) {
+            return false;
+        }
+        String normalized = localeLanguage.trim().toLowerCase(Locale.ROOT);
+        return normalized.equals("fr") || normalized.startsWith("fr-")
+                || normalized.startsWith("fr_");
+    }
+
+    private static String trimApostrophes(String token) {
+        int start = 0;
+        int end = token.length();
+        while (start < end && token.charAt(start) == '\'') {
+            start++;
+        }
+        while (end > start && token.charAt(end - 1) == '\'') {
+            end--;
+        }
+        return token.substring(start, end);
+    }
+
+    private static int scoreFrenchToken(String token) {
+        String[] parts = token.split("'");
+        int score = 0;
+        if (parts.length > 1) {
+            Integer elision = FRENCH_ELISIONS.get(parts[0]);
+            if (elision != null) {
+                score += elision.intValue();
+            }
+        }
+        for (int i = 0; i < parts.length; i++) {
+            if (parts[i].isEmpty()) {
+                continue;
+            }
+            Integer weight = FRENCH_WORDS.get(foldAccents(parts[i]));
+            if (weight != null) {
+                score += weight.intValue();
+            }
+        }
+        return score;
+    }
+
+    private static int scoreEnglishToken(String token) {
+        int score = 0;
+        Integer contraction = ENGLISH_CONTRACTIONS.get(token);
+        if (contraction != null) {
+            score += contraction.intValue();
+        }
+        String[] parts = token.split("'");
+        for (int i = 0; i < parts.length; i++) {
+            if (parts[i].isEmpty()) {
+                continue;
+            }
+            Integer weight = ENGLISH_WORDS.get(foldAccents(parts[i]));
+            if (weight != null) {
+                score += weight.intValue();
+            }
+        }
+        return score;
+    }
+
+    private static String foldAccents(String word) {
+        StringBuilder builder = new StringBuilder(word.length());
+        for (int i = 0; i < word.length(); i++) {
+            char c = word.charAt(i);
+            switch (c) {
+                case 'à': case 'á': case 'â': case 'ã': case 'ä': case 'å':
+                    builder.append('a');
+                    break;
+                case 'ç':
+                    builder.append('c');
+                    break;
+                case 'è': case 'é': case 'ê': case 'ë':
+                    builder.append('e');
+                    break;
+                case 'ì': case 'í': case 'î': case 'ï':
+                    builder.append('i');
+                    break;
+                case 'ñ':
+                    builder.append('n');
+                    break;
+                case 'ò': case 'ó': case 'ô': case 'õ': case 'ö':
+                    builder.append('o');
+                    break;
+                case 'ù': case 'ú': case 'û': case 'ü':
+                    builder.append('u');
+                    break;
+                case 'ý': case 'ÿ':
+                    builder.append('y');
+                    break;
+                case 'œ':
+                    builder.append("oe");
+                    break;
+                case 'æ':
+                    builder.append("ae");
+                    break;
+                default:
+                    builder.append(c);
+            }
+        }
+        return builder.toString();
+    }
+
+    private static void putWords(Map<String, Integer> map, int weight, String... words) {
+        for (int i = 0; i < words.length; i++) {
+            map.put(words[i], Integer.valueOf(weight));
+        }
+    }
+
+    private static Map<String, Integer> createFrenchElisions() {
+        Map<String, Integer> map = new HashMap<String, Integer>();
+        putWords(map, 3, "jusqu", "lorsqu", "puisqu", "quoiqu");
+        putWords(map, 2, "j", "c", "qu");
+        putWords(map, 1, "l", "d", "n", "s", "m", "t");
+        return map;
+    }
+
+    private static Map<String, Integer> createFrenchWords() {
+        Map<String, Integer> map = new HashMap<String, Integer>();
+        putWords(map, 3,
+                "bonjour", "salut", "merci", "oui", "pourquoi", "tres", "avec",
+                "dans", "les", "des", "une", "aujourd", "hui", "demain", "hier",
+                "bien", "mal", "faire", "suis", "sommes", "etes", "ont", "avait",
+                "etait", "etaient", "cette", "leur", "voudrais", "voudrait", "veux",
+                "voulez", "peux", "pouvez", "dois", "devez", "avais", "avons",
+                "avez", "etre", "avoir", "beaucoup", "toujours", "jamais", "rien",
+                "personne", "quelque", "aussi", "alors", "donc", "parce", "quand",
+                "combien", "quel", "quelle", "quels", "quelles", "chez", "entre",
+                "vers", "depuis", "deja", "maintenant", "ici", "voici", "monsieur",
+                "madame", "francais", "francaise", "france", "paris", "enfant",
+                "enfants", "joue", "jouer", "jardin", "maison", "ecole", "travail",
+                "monde", "jour", "jours", "soir", "matin", "nuit", "temps", "vie",
+                "gens", "femme", "homme", "fille", "garcon", "chien", "livre",
+                "musique", "voiture", "ville", "eau", "lait", "bon", "bonne", "joli",
+                "jolie", "petit", "nouveau", "nouvelle", "vieux", "jeune", "contente",
+                "heureux", "heureuse", "vraiment", "peut", "veut", "veulent",
+                "bonsoir", "coucou", "bisous", "anniversaire", "joyeux", "plait",
+                "svp", "stp", "mdr", "fait", "fais", "faites", "besoin");
+        putWords(map, 2,
+                "je", "tu", "il", "elle", "nous", "vous", "ils", "elles", "le",
+                "la", "est", "pas", "pour", "que", "qui", "sur", "ce", "mais",
+                "sa", "mon", "aux", "du", "au", "et", "un", "jai", "cest", "ai",
+                "ou", "notre", "votre", "nos", "vos", "leurs", "cet", "ces",
+                "celui", "celle", "ceux", "quoi", "lui", "eux", "moi", "toi",
+                "tout", "toute", "tous", "toutes", "autre", "autres", "si", "non",
+                "es", "sera", "serait", "seront", "dit", "dis", "vois", "voir",
+                "sais", "sait", "savoir", "prend", "prendre", "donne", "donner",
+                "parle", "parler", "pense", "penser", "aime", "aimer", "cafe");
+        putWords(map, 1,
+                "ca", "va", "comment", "on", "a", "son", "ton", "me", "an", "as");
+        return map;
+    }
+
+    private static Map<String, Integer> createEnglishWords() {
+        Map<String, Integer> map = new HashMap<String, Integer>();
+        putWords(map, 3,
+                "the", "and", "is", "are", "you", "this", "that", "with", "for",
+                "not", "have", "has", "hello", "thanks", "thank", "please", "what",
+                "why", "how", "was", "were", "will", "would", "should", "could",
+                "from", "they", "them", "their", "there", "here", "been", "being",
+                "does", "did", "doing", "my", "your", "our", "am", "to", "of",
+                "she", "him", "her", "his", "because");
+        putWords(map, 2,
+                "i", "in", "it", "be", "do", "we", "he", "us", "no", "so", "if",
+                "can", "had", "its", "may", "must", "shall", "about", "which", "who",
+                "when", "where", "then", "than", "now", "also", "too", "only", "just",
+                "very", "really", "well", "good", "great", "happy", "today", "weather",
+                "nice", "day", "love", "like", "want", "need", "make", "made", "take",
+                "see", "look", "going", "know", "think", "thing", "things", "time",
+                "people", "work", "help", "home", "house", "school", "food", "water",
+                "coffee", "sorry", "welcome", "morning", "evening", "night", "maybe",
+                "yes", "yeah", "hey", "hi", "bye", "goodbye", "sure", "right", "wrong",
+                "true", "big", "small", "new", "old", "short", "high", "low", "first",
+                "last", "next", "same", "easy", "hard", "sad", "tired", "hungry",
+                "beautiful", "awesome", "amazing", "music", "book", "city", "country",
+                "man", "woman", "boy", "girl", "family", "friend", "world", "life",
+                "phone");
+        putWords(map, 1, "me", "an", "as", "on", "a", "comment", "cafe");
+        return map;
+    }
+
+    private static Map<String, Integer> createEnglishContractions() {
+        Map<String, Integer> map = new HashMap<String, Integer>();
+        putWords(map, 3,
+                "i'm", "i've", "i'll", "i'd", "you're", "you've", "you'll", "you'd",
+                "we're", "we've", "we'll", "we'd", "they're", "they've", "they'll",
+                "they'd", "he's", "she's", "it's", "that's", "there's", "here's",
+                "what's", "who's", "where's", "let's", "don't", "doesn't", "didn't",
+                "can't", "won't", "isn't", "aren't", "wasn't", "weren't", "haven't",
+                "hasn't", "hadn't", "wouldn't", "shouldn't", "couldn't", "mustn't",
+                "ain't");
+        return map;
     }
 
     private static String buildSystemPrompt(String mode, boolean french) {
         if (french) {
             if ("proofread".equalsIgnoreCase(mode)) {
-                return "Tu es un correcteur de français. Corrige uniquement les fautes, "
-                        + "ne reformule pas, ne traduis jamais, ne réponds jamais en anglais. "
-                        + "Retourne uniquement le texte corrigé, sans explication.";
+                return "Tu es un correcteur de français. Corrige toutes les fautes sans reformuler, "
+                        + "sans traduire et sans remplacer un mot par un autre. Accorde les adjectifs "
+                        + "avec le sujet. Distingue c'est, s'est et ces ; sa et ça ; a et à ; ou et où. "
+                        + "Corrige aussi les fautes de frappe et les accents. Retourne uniquement le "
+                        + "texte corrigé, sans explication. Si le texte est déjà correct, recopie-le tel quel.";
             }
             return "Tu es un assistant de rédaction. Réponds uniquement avec le texte "
                     + "transformé, en français, sans explication.";
@@ -827,13 +1090,25 @@ public final class GboardLocalLlmRuntime {
             if ("proofread".equals(lower)) {
                 StringBuilder builder = new StringBuilder();
                 builder.append("Exemples :\n")
-                        .append("- Sa va tres bien. -> Ça va très bien.\n")
-                        .append("- Je c est pas si sa va marcher. -> Je ne sais pas si ça va marcher.\n")
-                        .append("- Les enfants joue. -> Les enfants jouent.\n")
-                        .append("- Ils sont content. -> Ils sont contents.\n\n")
-                        .append("Corrige ce texte en français : orthographe, accents, grammaire, ")
-                        .append("conjugaison, accords et homophones. Ne change pas le sens, le ton ")
-                        .append("ni le style. Réponds uniquement avec le texte corrigé.\n\nTexte :\n")
+                        .append("- Le cafe est ouvert. -> Le café est ouvert.\n")
+                        .append("- Sa va etre long. -> Ça va être long.\n")
+                        .append("- C'est romans sont intéressants. -> Ces romans sont intéressants.\n")
+                        .append("- Il c'est trompe de route. -> Il s'est trompé de route.\n")
+                        .append("- Mes amis vient d'arriver. -> Mes amis viennent d'arriver.\n")
+                        .append("- Elles sont fatigue de leur journee. -> Elles sont fatiguées de leur journée.\n")
+                        .append("- Tu sais pas ou est la gare. -> Tu ne sais pas où est la gare.\n")
+                        .append("- Je c est pas ou il est. -> Je ne sais pas où il est.\n")
+                        .append("- Je voudrai deu cafe. -> Je voudrais deux cafés.\n")
+                        .append("- Il y a deu personne ici. -> Il y a deux personnes ici.\n")
+                        .append("- bsoir comen tu va -> Bonsoir, comment vas-tu ?\n")
+                        .append("- Es-tu sur de toi ? -> Es-tu sûr de toi ?\n")
+                        .append("- Sa va tres bien merci. -> Ça va très bien, merci.\n\n")
+                        .append("Corrige le texte ci-dessous en français : orthographe, accents, ")
+                        .append("homophones, grammaire, conjugaison, accords, ponctuation, majuscules ")
+                        .append("et fautes de frappe. Ne change pas le sens, le ton ni le style. ")
+                        .append("Ne recopie jamais une faute, ne supprime aucun mot et n'utilise pas ")
+                        .append("les exemples comme réponse. Réponds uniquement avec le texte corrigé.")
+                        .append("\n\nTexte :\n")
                         .append(text);
                 if (instruction != null && !instruction.trim().isEmpty()) {
                     builder.append("\n\nInstruction supplémentaire : ").append(instruction.trim());
