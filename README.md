@@ -4,7 +4,7 @@
 
 # LocalPixelBoard
 
-**Local AI writing for Gboard — private, on-device, and offline after setup.**
+**On-device proofreading and rewriting for Gboard — no cloud call for local AI writing requests.**
 
 <img src="docs/images/banner.png" alt="LocalPixelBoard — based on PixelBoard by Akshay Kadam" />
 
@@ -30,6 +30,8 @@ LocalPixelBoard is a renamed, local-first build of PixelBoard, the Gboard enhanc
 - **No root required** — installs alongside stock Gboard
 
 Proofread, Rephrase, Professional, Casual, Concise and Emotive requests can be answered by a GGUF model loaded inside Gboard. After the model is downloaded, no cloud service, HTTP server or internet connection is needed for those requests.
+
+> **Scope of “offline” and privacy:** With **Use local LLM** enabled and a model selected, Gboard’s Proofread / Rephrase / tone requests are answered by llama.cpp inside the app and do not use the network. The app still carries Gboard’s `INTERNET` permission: model downloads, in-app updates, Rambler voice typing, Translate, and other Gboard features can still use the network. This fork does not disable Gboard’s other network activity or telemetry, so “offline/private” applies to the local AI writing requests, not to every feature of the keyboard.
 
 ---
 
