@@ -870,6 +870,13 @@ public final class GboardLocalLlmRuntime {
         return LANGUAGE_FRENCH.equals(detectLanguage(text, localeLanguage));
     }
 
+    private static final java.util.regex.Pattern SMS_SLANG = java.util.regex.Pattern.compile(
+            "(?i)\\b(?:keski|qd\\s*mm|vrm|tunfais|tkt|jsp|jsuis|jveux|pk|stp|svp|mdr|ptdr|wesh)\\b");
+
+    private static boolean isSmsSlang(String text) {
+        return text != null && SMS_SLANG.matcher(text).find();
+    }
+
     private static boolean isFrenchLocale(String localeLanguage) {
         if (localeLanguage == null) {
             return false;
@@ -1102,7 +1109,13 @@ public final class GboardLocalLlmRuntime {
                         .append("- Il y a deu personne ici. -> Il y a deux personnes ici.\n")
                         .append("- bsoir comen tu va -> Bonsoir, comment vas-tu ?\n")
                         .append("- Es-tu sur de toi ? -> Es-tu sûr de toi ?\n")
-                        .append("- Sa va tres bien merci. -> Ça va très bien, merci.\n\n")
+                        .append("- Sa va tres bien merci. -> Ça va très bien, merci.\n");
+                if (isSmsSlang(text)) {
+                    builder.append("- Je dais pas keski te prend mais qd mm tunfais vrm chier. ")
+                            .append("-> Je ne sais pas ce qui te prend, mais quand même tu me fais ")
+                            .append("vraiment chier.\n");
+                }
+                builder.append("\n")
                         .append("Corrige le texte ci-dessous en français : orthographe, accents, ")
                         .append("homophones, grammaire, conjugaison, accords, ponctuation, majuscules ")
                         .append("et fautes de frappe. Ne change pas le sens, le ton ni le style. ")

@@ -70,8 +70,7 @@ public final class ProofreadOutputValidator {
                     + "(?:" + EN_META_NOUNS + ")s?";
 
     private static final int PATTERN_FLAGS = Pattern.CASE_INSENSITIVE
-            | Pattern.UNICODE_CASE
-            | Pattern.UNICODE_CHARACTER_CLASS;
+            | Pattern.UNICODE_CASE;
 
     private static final Pattern PREFIX_PATTERN = Pattern.compile(
             "^(?:" + PREFIX_LABELS + ")\\s*[\uff1a:]\\s*",
