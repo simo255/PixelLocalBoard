@@ -83,9 +83,10 @@
           "description": "",
           "required": true,
           "type": "kotlin.String",
-          "default": "PixelBoard",
+          "default": "LocalPixelBoard",
           "values": {
-            "PixelBoard": "PixelBoard",
+            "LocalPixelBoard": "LocalPixelBoard",
+            "LPB": "LPB",
             "Gboard": "Gboard",
             "Gboard Dev": "Gboard Dev",
             "Gboard Patches": "Gboard Patches",
@@ -95,7 +96,7 @@
         {
           "key": "signing_certificate_sha256",
           "title": "Signing certificate SHA-256",
-          "description": "Optional SHA-256 digest of the certificate used to sign PixelBoard for Gboard 18.6.10, 18.8.3, and 18.8.4.",
+          "description": "Optional SHA-256 digest of the certificate used to sign LocalPixelBoard for Gboard 18.6.10, 18.8.3, and 18.8.4.",
           "required": false,
           "type": "kotlin.String",
           "default": null,

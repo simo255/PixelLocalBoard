@@ -446,6 +446,7 @@ internal fun applyPixelboardBranding(
     // Android can show an App info icon when a manifest-enabled launcher activity is disabled.
     // PixelBoard enables the activity at runtime according to the saved preference.
     launcherActivity?.setAndroidAttribute("enabled", "false")
+    launcherActivity?.setAndroidAttribute("label", PIXELBOARD_LAUNCHER_LABEL)
 
     val settingsActivity = application.childElements("activity").firstOrNull {
         it.androidAttribute("name") == GBOARD_SETTINGS_ACTIVITY_CLASS
@@ -750,9 +751,10 @@ internal fun Element.setAndroidAttribute(localName: String, value: String) {
     }
 }
 
-internal const val PIXELBOARD_SETTINGS_TITLE = "PixelBoard Settings"
-internal const val PIXELBOARD_SPELL_CHECKER_LABEL = "PixelBoard Spell Checker"
-internal const val PIXELBOARD_SPELL_CHECKER_SETTINGS_LABEL = "PixelBoard Spell Checker Settings"
+internal const val PIXELBOARD_SETTINGS_TITLE = "LocalPixelBoard Settings"
+internal const val PIXELBOARD_LAUNCHER_LABEL = "LPB"
+internal const val PIXELBOARD_SPELL_CHECKER_LABEL = "LocalPixelBoard Spell Checker"
+internal const val PIXELBOARD_SPELL_CHECKER_SETTINGS_LABEL = "LocalPixelBoard Spell Checker Settings"
 internal const val GBOARD_SETTINGS_ACTIVITY_CLASS =
     "com.google.android.apps.inputmethod.latin.preference.SettingsActivity"
 internal const val GBOARD_SPELL_CHECKER_SERVICE_CLASS =
